@@ -326,7 +326,8 @@ def test_single_csv_option_a_and_vertical_concat_merge_cli(tmp_path: Path):
         eff_hdr = reader.fieldnames or []
         eff_rows = list(reader)
     assert eff_hdr == RESULT_COLUMNS
-    assert len(eff_hdr) == 22
+    assert len(eff_hdr) == 25
+    assert eff_hdr[-3:] == ["model_run_time", "model_run_time_peak_RAM", "model_run_time_AUC_RAM"]
     assert "ground_truth_recist_length_mm" in eff_hdr
     assert "predicted_recist_length_mm" in eff_hdr
     assert "gpu_memory_auc_mb_s" in eff_hdr
@@ -443,7 +444,7 @@ def test_single_csv_option_a_and_vertical_concat_merge_cli(tmp_path: Path):
         mhdr = mreader.fieldnames or []
         mrows = list(mreader)
 
-    # Exact same 22 columns as results.csv
+    # Exact same columns as results.csv
     assert mhdr == RESULT_COLUMNS
     # 4 (eff_cpu) + 2 (eff_gpu) + 1 (med) + 1 (nn) = 8 concatenated rows in order
     assert len(mrows) == 8

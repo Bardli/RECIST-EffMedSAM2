@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import csv
+import logging
 from pathlib import Path
 from statistics import mean
 from typing import Any
 
 import numpy as np
+
+from .run_metrics import FIELDS as RUN_FIELDS, derive as derive_run_metrics
 
 RESULT_COLUMNS = [
     "dataset",
@@ -31,6 +34,7 @@ RESULT_COLUMNS = [
     "ram_auc_mb_s",
     "peak_gpu_memory_mb",
     "gpu_memory_auc_mb_s",
+    *RUN_FIELDS,
 ]
 
 
@@ -139,6 +143,17 @@ def records_to_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out_rows: list[dict[str, Any]] = []
 
     for record in records:
+        # These are full invocation metrics, repeated per lesion like peak_ram_mb.
+        # Old summary-only and failed records have no phase-resolved RAM data.
+        run_metrics = dict.fromkeys(RUN_FIELDS, "")
+        if record.get("status") == "ok" and record.get("phase_spans") and record.get("samples"):
+            try:
+                run_metrics = derive_run_metrics(record)
+            except (KeyError, ValueError, TypeError) as exc:
+                # A missing measurement must never invalidate a prediction or Dice.
+                logging.getLogger(__name__).warning(
+                    "No four-phase metrics for %s: %s", record.get("case_id"), exc
+                )
         metrics = dict(record.get("metrics", {}))
         model_name = record.get("model_name") or record.get("model", "")
         dataset = record.get("dataset", "")
@@ -193,6 +208,7 @@ def records_to_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "ram_auc_mb_s": _fmt_float(case_auc_ram, 1),
                     "peak_gpu_memory_mb": peak_gpu_mb,
                     "gpu_memory_auc_mb_s": _fmt_float(case_auc_gpu, 1),
+                    **run_metrics,
                 }
             )
             continue
@@ -265,6 +281,7 @@ def records_to_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "ram_auc_mb_s": ram_aucs[row_idx],
                     "peak_gpu_memory_mb": peak_gpu_mb,
                     "gpu_memory_auc_mb_s": gpu_aucs[row_idx],
+                    **run_metrics,
                 }
             )
 
