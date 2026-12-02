@@ -6,6 +6,16 @@ A clean, standalone inference and efficiency-benchmarking repository for **3D CT
 
 ---
 
+**Inference timing and SHA256.** Normal inference does not hash the input CT, checkpoint or output
+prediction. For optional provenance, pass `--audit-hashes` to any inference CLI: the checkpoint and
+source are hashed before the case profiler starts, and the prediction after it stops. The process
+still spends wall time on explicitly requested audits. Uncomputed digests in the case metrics
+are JSON `null`, not verified hashes. SHA-keyed exemption manifests and confirmed nodal manifests
+still require input identity checks: the digest is calculated before profiling and reused, not recomputed.
+Direct `--exempt-ids` on one input does not require a digest. Weight-download checks, same-ID checks,
+prediction NPZ CRC verification, postprocessing and the CSV schema are unchanged. Do not subtract
+the whole gap between image preparation and inference from historical timings: it also includes writer setup.
+
 ## Installation
 
 **Install only what you need:**

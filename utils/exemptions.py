@@ -30,7 +30,7 @@ class ExemptionPolicy:
     by_input: dict[str, frozenset[int]] | None = None
     manifest_sha256: str | None = None
 
-    def ids_for(self, input_sha256: str, prompt_ids: set[int]) -> set[int]:
+    def ids_for(self, input_sha256: str | None, prompt_ids: set[int]) -> set[int]:
         if self.by_input is not None:
             if input_sha256 not in self.by_input:
                 raise ValueError(f"Input SHA256 absent from exemption manifest: {input_sha256}")

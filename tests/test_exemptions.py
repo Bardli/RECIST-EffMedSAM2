@@ -100,10 +100,9 @@ def test_bad_manifest_is_rejected(tmp_path, inputs):
         load_policy(build_parser().parse_args(['--exempt-manifest', str(f)]))
 
 
-def test_tiny_entrypoint_keeps_csv_and_npz_with_a_hash_bound_manifest(tmp_path, monkeypatch):
+@pytest.fixture
+def tiny_cli(tmp_path, monkeypatch):
     """Exercise the CLI with real Torch/NPZ/CSV; only the prediction backend is a test double."""
-    import csv
-    import hashlib
     import sys
     from types import ModuleType
     torch = pytest.importorskip("torch")
@@ -146,6 +145,14 @@ def test_tiny_entrypoint_keeps_csv_and_npz_with_a_hash_bound_manifest(tmp_path, 
     src = tmp_path / "sample.npz"
     np.savez(src, imgs=np.zeros(prompt.shape, dtype=np.uint8), gts=prompt,
              recist=prompt, spacing=np.ones(3))
+    return cli, src, ckpt, cfg, prompt
+
+
+def test_tiny_entrypoint_keeps_csv_and_npz_with_a_hash_bound_manifest(tmp_path, monkeypatch, tiny_cli):
+    import csv
+    import hashlib
+    import sys
+    cli, src, ckpt, cfg, prompt = tiny_cli
     manifest = tmp_path / "policy.json"
     h = hashlib.sha256(src.read_bytes()).hexdigest()
     manifest.write_text(json.dumps({"schema": "recist-exempt-v1", "inputs": {h: [19]}}))
@@ -167,3 +174,63 @@ def test_tiny_entrypoint_keeps_csv_and_npz_with_a_hash_bound_manifest(tmp_path, 
     assert [r["lesion_id"] for r in rows] == ["2", "19"]
     n = int((prompt == 19).sum())
     assert float(rows[1]["dice_score"]) == pytest.approx(2*n/(n + prompt.size), abs=0.000051)
+
+@pytest.mark.parametrize("route", ["standard", "direct_ids", "bound_manifest", "nodal"])
+def test_file_hashes_are_optional_and_outside_case_profiler(tmp_path, monkeypatch, tiny_cli, route):
+    import csv
+    import hashlib
+    from utils import monitor, storage
+    from utils.nodal import PROTOCOL
+
+    cli, src, ckpt, cfg, _ = tiny_cli
+    original_hash = storage.sha256
+    calls = []
+    class GuardedProfiler(monitor.CaseProfiler):
+        active = False
+        def __enter__(self):
+            type(self).active = True
+            return super().__enter__()
+        def __exit__(self, *args):
+            try:
+                return super().__exit__(*args)
+            finally:
+                type(self).active = False
+    def trace(path):
+        assert not GuardedProfiler.active, f"Hashed in timed case: {path}"
+        calls.append(path)
+        return original_hash(path)
+    monkeypatch.setattr(storage, "sha256", trace)
+    monkeypatch.setattr(monitor, "CaseProfiler", GuardedProfiler)
+    h = hashlib.sha256(src.read_bytes()).hexdigest()
+    manifest = tmp_path / "select.json"
+    extra = []
+    if route == "direct_ids":
+        extra = ["--exempt-ids", "19"]
+    elif route == "bound_manifest":
+        manifest.write_text(json.dumps({"schema":"recist-exempt-v1","inputs":{h:[19]}}))
+        extra = ["--exempt-manifest", str(manifest)]
+    elif route == "nodal":
+        manifest.write_text(json.dumps(dict(protocol=PROTOCOL, input_sha256=h,
+                                            window_sha256=None, confirmed_short_axis_ids=[19])))
+        extra = ["--nodal-manifest", str(manifest)]
+    results = []
+    for audit in (False, True):
+        calls.clear()
+        out = tmp_path / str(audit)
+        argv = ["-i",str(src),"-o",str(out),"--cfg",str(cfg),"--checkpoint",str(ckpt),*extra]
+        if audit:
+            argv.append("--audit-hashes")
+        assert cli.main(argv,nodal=route == "nodal") == 0
+        pred = out / "predictions" / src.name
+        need_input = audit or route in ("bound_manifest", "nodal")
+        assert sorted(calls) == sorted(([src] if need_input else []) + ([ckpt,pred] if audit else []))
+        met = json.loads((out/"metrics/sample.metrics.json").read_text())
+        assert met["source_sha256"] == (h if need_input else None)
+        assert met["checkpoint_sha256"] == (original_hash(ckpt) if audit else None)
+        assert met["output_sha256"] == (original_hash(pred) if audit else None)
+        with np.load(pred,allow_pickle=False) as z, (out/"results.csv").open() as f:
+            results.append((z["segs"].copy(),z["instance_ids"].copy(),
+                            [(r["lesion_id"],r["dice_score"]) for r in csv.DictReader(f)]))
+    for a,b in zip(results[0][:2],results[1][:2]):
+        np.testing.assert_array_equal(a,b)
+    assert results[0][2] == results[1][2]

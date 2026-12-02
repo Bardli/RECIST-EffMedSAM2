@@ -268,7 +268,8 @@ def finalize_and_save_predictions(
             raise ValueError(f"Unsupported postprocess mode: {postprocess!r}")
 
         with profiler.phase("output_saving_time"):
-            receipt = final_writer.save(output_npz, overwrite=overwrite)
+            # The CLI performs optional provenance hashing only after profiling stops.
+            receipt = final_writer.save(output_npz, overwrite=overwrite, hash_output=False)
         return receipt
     finally:
         if post_writer is not None:

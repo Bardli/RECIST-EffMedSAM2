@@ -56,6 +56,8 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
     ap.add_argument("--gpu-tolerance-mb", type=float, default=4096.0)
     ap.add_argument("--scratch", type=Path, default=None)
     ap.add_argument("--plots", action="store_true", help="Save CPU/RAM/GPU-vs-time plots")
+    ap.add_argument("--audit-hashes", action="store_true",
+                    help="Hash source, checkpoint and prediction outside the case profiler (default: off)")
     ap.add_argument("--overwrite", action="store_true")
     if nodal:
         ap.add_argument("--nodal-manifest", required=True, type=Path, help="Hash-bound confirmed short-axis IDs for this input")
@@ -122,7 +124,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
     torch_device = torch.device("cuda:0" if args.device == "cuda" else "cpu")
     dataset_label = args.dataset or (args.input_dir.parent.name if args.input_dir.is_file() else args.input_dir.name)
-    ckpt_sha = sha256(ckpt_path)
+    ckpt_sha = sha256(ckpt_path) if args.audit_hashes else None
 
     records: list[dict] = []
     failures = 0
@@ -133,6 +135,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
         metrics_json = metrics_dir / f"{case_id}.metrics.json"
         if out_npz.exists() and not args.overwrite:
             raise FileExistsError(f"Output already exists (pass --overwrite): {out_npz}")
+        # SHA-keyed selection is a preflight, not a measured model or I/O phase.
+        source_sha = nodal_meta["source_sha256"] if nodal else (sha256(case_path) if args.audit_hashes else None)
         if metrics_json.exists():
             metrics_json.unlink()
 
@@ -204,7 +208,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     "postprocess": "none",
                     **({**nodal_meta, "nodal_geometry": axes} if nodal else {}),
                     "source_npz": str(case_path),
-                    "source_sha256": sha256(case_path),
+                    "source_sha256": source_sha,
                     "checkpoint_path": str(ckpt_path),
                     "checkpoint_sha256": ckpt_sha,
                 }
@@ -270,8 +274,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         "shape_zyx": list(img_3d.shape),
                         "spacing_xyz": [float(s) for s in spacing],
                         "rows": receipt["rows"],
-                        **({**nodal_meta, "nodal_geometry": axes, "source_sha256": metadata["source_sha256"],
-                            "checkpoint_sha256": ckpt_sha} if nodal else {}),
+                        **({**nodal_meta, "nodal_geometry": axes} if nodal else {}),
                         "status": "ok",
                         "error": "",
                     },
@@ -297,6 +300,9 @@ def main(argv=None, *, nodal: bool = False) -> int:
                 )
 
         assert record is not None
+        if record["status"] == "ok":
+            record.update(source_sha256=source_sha, checkpoint_sha256=ckpt_sha,
+                          output_sha256=sha256(out_npz) if args.audit_hashes else None)
         write_json_atomic(metrics_json, record)
         if args.plots:
             plot_case(record, plots_dir)

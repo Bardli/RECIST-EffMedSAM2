@@ -51,6 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--gpu-tolerance-mb", type=float, default=4096.0)
     ap.add_argument("--scratch", type=Path, default=None)
     ap.add_argument("--plots", action="store_true", help="Save CPU/RAM/GPU-vs-time plots")
+    ap.add_argument("--audit-hashes", action="store_true",
+                    help="Hash source, checkpoint and prediction outside the case profiler (default: off)")
     ap.add_argument("--overwrite", action="store_true")
     return ap
 
@@ -98,7 +100,9 @@ def main() -> int:
 
     fold = detect_fold(ckpt_dir)
     ckpt_weights = ckpt_dir / f"fold_{fold}" / "checkpoint_final.pth"
-    ckpt_sha = sha256(ckpt_weights)
+    if not ckpt_weights.is_file():
+        raise FileNotFoundError(f"Missing nnInteractive fold weights: {ckpt_weights}")
+    ckpt_sha = sha256(ckpt_weights) if args.audit_hashes else None
 
     has_pinned_memory = "use_pinned_memory" in inspect.signature(nnInteractiveInferenceSession.__init__).parameters
     has_interaction_bbox = "interaction_bbox" in inspect.signature(
@@ -126,6 +130,7 @@ def main() -> int:
         metrics_json = metrics_dir / f"{case_id}.metrics.json"
         if out_npz.exists() and not args.overwrite:
             raise FileExistsError(f"Output already exists (pass --overwrite): {out_npz}")
+        source_sha = sha256(case_path) if args.audit_hashes else None
         if metrics_json.exists():
             metrics_json.unlink()
 
@@ -204,7 +209,7 @@ def main() -> int:
                     "device": args.device,
                     "postprocess": "none",
                     "source_npz": str(case_path),
-                    "source_sha256": sha256(case_path),
+                    "source_sha256": source_sha,
                     "checkpoint_path": str(ckpt_weights),
                     "checkpoint_sha256": ckpt_sha,
                 }
@@ -315,6 +320,9 @@ def main() -> int:
                 )
 
         assert record is not None
+        if record["status"] == "ok":
+            record.update(source_sha256=source_sha, checkpoint_sha256=ckpt_sha,
+                          output_sha256=sha256(out_npz) if args.audit_hashes else None)
         write_json_atomic(metrics_json, record)
         if args.plots:
             plot_case(record, plots_dir)

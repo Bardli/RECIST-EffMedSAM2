@@ -128,7 +128,7 @@ class IndependentPredictionWriter:
             raise ValueError(f"Unknown prompted label {lab}")
         self.seen.add(lab)
 
-    def save(self, path: str | Path, overwrite: bool = False) -> dict[str, Any]:
+    def save(self, path: str | Path, overwrite: bool = False, *, hash_output: bool = True) -> dict[str, Any]:
         """Stream all channels into a Zip64 compressed NPZ and return receipt metadata."""
         if self.saved:
             raise RuntimeError("IndependentPredictionWriter.save() already called")
@@ -271,7 +271,7 @@ class IndependentPredictionWriter:
                 if bad is not None:
                     raise ValueError(f"NPZ CRC check failed on member {bad}")
             os.replace(part, dest)
-            receipt["output_sha256"] = sha256(dest)
+            receipt["output_sha256"] = sha256(dest) if hash_output else None
             self.saved = True
             return receipt
         finally:

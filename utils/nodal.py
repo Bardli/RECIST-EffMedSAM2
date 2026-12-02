@@ -40,7 +40,8 @@ def bind_request(args):
     # Refuse reuse, even when only a prior results.csv (no predictions) remains.
     args.output_dir.mkdir(parents=True, exist_ok=False)
     return set(ids), dict(nodal_protocol=PROTOCOL, nodal_manifest_sha256=hashlib.sha256(raw).hexdigest(),
-                          window_sha256=m["window_sha256"], confirmed_short_axis_ids=sorted(ids))
+                          source_sha256=m["input_sha256"], window_sha256=m["window_sha256"],
+                          confirmed_short_axis_ids=sorted(ids))
 
 
 def derived_geometry(raster, spacing, z):
