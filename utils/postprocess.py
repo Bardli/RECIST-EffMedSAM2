@@ -70,6 +70,7 @@ def xy_centroid_clip_channel(
     endpoint: dict | None = None,
     exempt: bool = False,
     nodal_length_mm: float | None = None,
+    *, occupied_z=None, seed_slices=None, inplace=False,
 ) -> tuple[np.ndarray, dict]:
     """Clip one independent binary 3D mask ``[Z, Y, X]`` using its RECIST prompt."""
     sp = np.asarray(spacing, dtype=np.float64).ravel()
@@ -78,7 +79,7 @@ def xy_centroid_clip_channel(
     if pred_mask.ndim != 3 or pred_mask.shape != recist_3d.shape:
         raise ValueError("original ZYX grids must match")
 
-    out = (pred_mask > 0).astype(np.uint8)
+    out = pred_mask if inplace else (pred_mask > 0).astype(np.uint8)
     row = dict(
         label=int(label_id),
         seed_z="",
@@ -93,7 +94,7 @@ def xy_centroid_clip_channel(
         row["action"] = "exempt_lymph_node"
         return out, row
 
-    seeds = [z for z, s in enumerate(recist_3d) if np.any(s == label_id)]
+    seeds = seed_slices if seed_slices is not None else [z for z, s in enumerate(recist_3d) if np.any(s == label_id)]
     if len(seeds) != 1:
         row["status"] = "missing_recist" if not seeds else "multiple_recist_slices"
         return out, row
@@ -122,7 +123,7 @@ def xy_centroid_clip_channel(
 
     yy, xx = np.ogrid[: out.shape[1], : out.shape[2]]
     r2_tol = radius**2 + 1e-9 * max(1.0, radius**2)
-    for z in range(len(out)):
+    for z in (range(len(out)) if occupied_z is None else sorted(occupied_z)):
         original = out[z] > 0
         before = int(original.sum())
         if before == 0:
@@ -180,15 +181,20 @@ def apply_moving_centroid_to_writer(
     endpoints = endpoints or {}
     exempt_ids = exempt_ids or set()
     post_meta = {**writer.metadata, "postprocess": "moving_centroid"}
-    post_writer = IndependentPredictionWriter(
-        shape=writer.shape,
-        recist=writer.recist,
-        spacing=writer.spacing,
-        gt=writer.gt,
-        metadata=post_meta,
-        only_ids=writer.only_ids,
-        scratch=scratch,
-    )
+    sparse = getattr(writer, "clip_in_place", False)
+    if sparse:
+        post_writer = writer
+        writer.metadata.update(post_meta)
+    else:
+        post_writer = IndependentPredictionWriter(
+            shape=writer.shape,
+            recist=writer.recist,
+            spacing=writer.spacing,
+            gt=writer.gt,
+            metadata=post_meta,
+            only_ids=writer.only_ids,
+            scratch=scratch,
+        )
     actions: list[dict] = []
     try:
         for lab in writer.ids:
@@ -214,14 +220,19 @@ def apply_moving_centroid_to_writer(
                     writer.recist,
                     int(lab),
                     writer.spacing,
+                    occupied_z=writer.channels[lab].planes if sparse else None,
+                    seed_slices=writer.seed_slices.get(lab, []) if sparse else None,
+                    inplace=sparse,
                     endpoint=endpoints.get(int(lab)),
                     exempt=int(lab) in exempt_ids,
                     nodal_length_mm=(nodal_lengths or {}).get(lab),
                 )
-                post_writer.write_volume(lab, clipped)
+                if not sparse:
+                    post_writer.write_volume(lab, clipped)
             actions.append(row)
     except BaseException:
-        post_writer.close()
+        if post_writer is not writer:
+            post_writer.close()
         raise
     return post_writer, actions
 
@@ -272,5 +283,5 @@ def finalize_and_save_predictions(
             receipt = final_writer.save(output_npz, overwrite=overwrite, hash_output=False)
         return receipt
     finally:
-        if post_writer is not None:
+        if post_writer is not None and post_writer is not writer:
             post_writer.close()

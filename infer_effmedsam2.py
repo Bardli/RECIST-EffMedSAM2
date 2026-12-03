@@ -1,6 +1,7 @@
 """Standalone RECIST-EffMedSAM2 inference (Tiny/Small) with efficiency profiling and CSV export."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import argparse
 import gc
 import importlib
@@ -83,6 +84,10 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
     ap.add_argument("--plots", action="store_true", help="Save CPU/RAM/GPU-vs-time plots")
     ap.add_argument("--audit-hashes", action="store_true",
                     help="Hash source, checkpoint and prediction outside the case profiler (default: off)")
+    ap.add_argument("--tiny-low-memory", action="store_true",
+                    help="Use sparse planes, packed slabs and a per-case feature cache (CPU Tiny only)")
+    ap.add_argument("--keep-model-loaded", action="store_true",
+                    help="Reuse only model weights across CPU Tiny scans; requires --tiny-low-memory")
     ap.add_argument("--overwrite", action="store_true")
     if nodal:
         ap.add_argument("--nodal-manifest", required=True, type=Path, help="Hash-bound confirmed short-axis IDs for this input")
@@ -94,6 +99,10 @@ def main(argv=None, *, nodal: bool = False) -> int:
     if args.num_threads < 1:
         raise SystemExit("--num-threads must be >= 1")
 
+    if args.tiny_low_memory and (args.device != "cpu" or args.model_size != "tiny"):
+        raise SystemExit("--tiny-low-memory supports CPU Tiny only")
+    if args.keep_model_loaded and not args.tiny_low_memory:
+        raise SystemExit("--keep-model-loaded requires --tiny-low-memory")
     try:
         policy = load_policy(args)
     except (OSError, ValueError) as exc:
@@ -161,6 +170,10 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
     records: list[dict] = []
     failures = 0
+    persistent_model = None
+    if args.tiny_low_memory:
+        from utils.tiny_cpu import SparsePredictionWriter, frame_cache
+    writer_type = SparsePredictionWriter if args.tiny_low_memory else IndependentPredictionWriter
 
     for idx, case_path in enumerate(cases):
         case_id = case_path.stem
@@ -196,12 +209,17 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         if (args.compile_image_encoder and args.device == "cuda")
                         else ["++model.compile_image_encoder=false"]
                     )
-                    predictor = build_efficienttam_video_predictor_npz(
-                        cfg_arg,
-                        str(ckpt_path),
-                        device=str(torch_device),
-                        hydra_overrides_extra=overrides,
-                    )
+                    if persistent_model is None:
+                        predictor = build_efficienttam_video_predictor_npz(
+                            cfg_arg,
+                            str(ckpt_path),
+                            device=str(torch_device),
+                            hydra_overrides_extra=overrides,
+                        )
+                        if args.keep_model_loaded:
+                            persistent_model = predictor
+                    else:
+                        predictor = persistent_model
 
                 # 2. Data load & decompression (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("data_loading_time"):
@@ -221,15 +239,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
                 # 3. Resize + RGB + ImageNet norm + RECIST prompt extraction (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("image_preprocessing_time"):
                     video_height, video_width = img_3d.shape[1], img_3d.shape[2]
-                    if (video_height, video_width) != (IMAGE_SIZE, IMAGE_SIZE):
-                        img_resized = resize_grayscale_to_rgb_and_resize(img_3d, IMAGE_SIZE)
-                    else:
-                        img_resized = np.repeat(img_3d[:, None], 3, axis=1).astype(np.float32, copy=False)
-                    img_tensor = torch.from_numpy(img_resized)
-                    img_tensor -= torch.tensor(IMAGENET_MEAN, dtype=torch.float32)[:, None, None]
-                    img_tensor /= torch.tensor(IMAGENET_STD, dtype=torch.float32)[:, None, None]
-
                     slices_by_label = find_recist_slices(recist)
+                    all_slices = slices_by_label
                     axes = {}
                     if nodal_ids is not None:
                         if not nodal_ids <= set(slices_by_label):
@@ -258,6 +269,25 @@ def main(argv=None, *, nodal: bool = False) -> int:
                             box_2d = recist_bbox(recist_2d, scale=BOX_SCALE, shift=args.shift)
                         prepared_prompts.append((ulab, z_mid_orig, z_lo, z_hi, z_mid, box_2d))
 
+                    if args.tiny_low_memory:
+                        needed = sorted({z for _, _, lo, hi, _, _ in prepared_prompts for z in range(lo, hi + 1)})
+                        lookup = {z: i for i, z in enumerate(needed)}
+                        image_for_resize = img_3d[needed]
+                    else:
+                        image_for_resize = img_3d
+                    if (video_height, video_width) != (IMAGE_SIZE, IMAGE_SIZE):
+                        img_resized = resize_grayscale_to_rgb_and_resize(image_for_resize, IMAGE_SIZE)
+                    else:
+                        img_resized = np.repeat(image_for_resize[:, None], 3, axis=1).astype(np.float32, copy=False)
+                    img_tensor = torch.from_numpy(img_resized)
+                    img_tensor -= torch.tensor(IMAGENET_MEAN, dtype=torch.float32)[:, None, None]
+                    img_tensor /= torch.tensor(IMAGENET_STD, dtype=torch.float32)[:, None, None]
+
+                    del image_for_resize
+                original_shape = img_3d.shape
+                if args.tiny_low_memory:
+                    del img_3d, img_resized
+
                 exempt_ids = policy.ids_for(source_sha, set(slices_by_label)) if policy is not None else None
                 policy_info = {} if policy is None else {
                     "exemption_source": "manifest" if policy.by_input is not None else "cli",
@@ -267,6 +297,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     "dataset": dataset_label,
                     "case_id": case_id,
                     "model_name": model_name,
+                    **({"tiny_cpu_path": "low_memory", "keep_model_loaded": args.keep_model_loaded}
+                       if args.tiny_low_memory else {}),
                     "device": args.device,
                     "postprocess": args.postprocess,
                     **({**nodal_meta, "nodal_geometry": axes} if nodal else {}),
@@ -277,21 +309,27 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     "checkpoint_sha256": ckpt_sha,
                 }
 
-                with IndependentPredictionWriter(
-                    shape=img_3d.shape,
+                with writer_type(
+                    shape=original_shape,
                     recist=recist,
                     spacing=spacing,
                     gt=gts_3d,
                     metadata=metadata,
                     only_ids=nodal_ids,
                     scratch=args.scratch,
+                    **({"verify_archive": args.audit_hashes, "seed_slices": all_slices} if args.tiny_low_memory else {}),
                 ) as writer:
                     # 4. Pure model inference (counted in total_model_time_load_infer_post_s)
                     with profiler.phase("model_inference_time"):
-                        with torch.inference_mode():
+                        cache = frame_cache(predictor) if args.tiny_low_memory else nullcontext()
+                        with torch.inference_mode(), cache as frame_offset:
                             for ulab, z_mid_orig, z_lo, z_hi, z_mid, box_2d in prepared_prompts:
                                 with profiler.lesion_inference(ulab):
-                                    img_crop = img_tensor[z_lo : z_hi + 1]
+                                    if frame_offset is None:
+                                        img_crop = img_tensor[z_lo : z_hi + 1]
+                                    else:
+                                        frame_offset(z_lo)
+                                        img_crop = img_tensor[lookup[z_lo] : lookup[z_hi] + 1]
                                     writer.mark_attempted(ulab)
                                     state = predictor.init_state(img_crop, video_height, video_width)
                                     _, _, logits = predictor.add_new_points_or_box(
@@ -310,6 +348,10 @@ def main(argv=None, *, nodal: bool = False) -> int:
                                         writer.write_slice(ulab, z_lo + int(fi), (lg[0] > 0.0).cpu().numpy()[0])
                                     predictor.reset_state(state)
 
+                    if args.tiny_low_memory:
+                        if prepared_prompts:
+                            del img_crop, state, logits, mask_prompt, masks
+                        del img_tensor
                     # 5. Final postprocess (counted in total_model_time_load_infer_post_s) + save final NPZ only
                     receipt = finalize_and_save_predictions(
                         writer,
@@ -338,7 +380,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         "postprocess": args.postprocess,
                         "num_threads": int(torch.get_num_threads()),
                         "n_lesions": len(receipt["instance_ids"]),
-                        "shape_zyx": list(img_3d.shape),
+                        "shape_zyx": list(original_shape),
                         "spacing_xyz": [float(s) for s in spacing],
                         "rows": receipt["rows"],
                         **({**nodal_meta, "nodal_geometry": axes} if nodal else {}),
@@ -353,6 +395,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     },
                 )
             except BaseException as exc:
+                persistent_model = None  # never reuse a predictor after a failed case
                 failures += 1
                 if predictor is not None:
                     del predictor

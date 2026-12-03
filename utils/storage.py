@@ -49,6 +49,8 @@ class IndependentPredictionWriter:
     not require holding an ``[N, Z, Y, X]`` tensor in RAM.
     """
 
+    verify_archive = True
+
     def __init__(
         self,
         shape: tuple[int, int, int],
@@ -70,6 +72,18 @@ class IndependentPredictionWriter:
         self.spacing = np.asarray(spacing)
         self.metadata = dict(metadata or {})
 
+        self._index_inputs(recist, gt)
+        self.only_ids = only_ids
+        if only_ids is not None:
+            if not only_ids or not only_ids <= self.prompt_ids:
+                raise ValueError("Subset writer requires confirmed IDs present in the source RECIST")
+            self.prompt_ids = set(only_ids)
+            self.ids = sorted(only_ids)
+        self.seen: set[int] = set()
+        self.saved = False
+        self._open_channels(scratch)
+
+    def _index_inputs(self, recist, gt):
         self.prompt_ids: set[int] = {int(x) for x in np.unique(recist) if x != 0}
         if gt is not None:
             self.ids: list[int] = sorted(int(x) for x in np.unique(gt) if x != 0)
@@ -78,15 +92,7 @@ class IndependentPredictionWriter:
         else:
             self.ids = sorted(self.prompt_ids)
 
-        self.only_ids = only_ids
-        if only_ids is not None:
-            if not only_ids or not only_ids <= self.prompt_ids:
-                raise ValueError("Subset writer requires confirmed IDs present in the source RECIST")
-            self.prompt_ids = set(only_ids)
-            self.ids = sorted(only_ids)
-
-        self.seen: set[int] = set()
-        self.saved = False
+    def _open_channels(self, scratch):
         self.tmp = Path(tempfile.mkdtemp(prefix="instance-channels-", dir=str(scratch) if scratch else None))
         self.channels: dict[int, np.memmap] = {}
         for lab in self.ids:
@@ -128,14 +134,7 @@ class IndependentPredictionWriter:
             raise ValueError(f"Unknown prompted label {lab}")
         self.seen.add(lab)
 
-    def save(self, path: str | Path, overwrite: bool = False, *, hash_output: bool = True) -> dict[str, Any]:
-        """Stream all channels into a Zip64 compressed NPZ and return receipt metadata."""
-        if self.saved:
-            raise RuntimeError("IndependentPredictionWriter.save() already called")
-        if self.seen != self.prompt_ids:
-            missing = sorted(self.prompt_ids - self.seen)
-            raise ValueError(f"Prompted IDs never emitted a prediction: {missing}")
-
+    def _statistics(self):
         pred_counts = dict.fromkeys(self.ids, 0)
         overlap_voxels = 0
         for zi in range(self.shape[0]):
@@ -148,29 +147,12 @@ class IndependentPredictionWriter:
                     occupancy += mask
             overlap_voxels += int((occupancy > 1).sum())
 
-        statuses = [
-            "no_recist"
-            if i not in self.prompt_ids
-            else ("predicted" if pred_counts[i] > 0 else "predicted_empty")
-            for i in self.ids
-        ]
-
         recist_slices = find_recist_slices(self.recist)
         sp = np.asarray(self.spacing, dtype=np.float64).ravel()
         has_valid_xy = len(sp) >= 2 and bool(np.all(np.isfinite(sp[:2]))) and bool(np.all(sp[:2] > 0))
         sx, sy = (float(sp[0]), float(sp[1])) if has_valid_xy else (0.0, 0.0)
 
-        rows: list[dict[str, Any]] = []
-        for k, lab in enumerate(self.ids):
-            pred_voxels = pred_counts[lab]
-            rlen_mm: float | None = None
-            zs = recist_slices.get(lab, [])
-            if lab in self.prompt_ids and len(zs) == 1:
-                try:
-                    rlen_mm = recist_length_mm(self.recist[zs[0]] == lab, self.spacing)
-                except ValueError:
-                    rlen_mm = None
-
+        def measure(lab):
             pred_recist_mm: float | None = 0.0 if has_valid_xy else None
             gt_recist_mm: float | None = (0.0 if has_valid_xy else None) if self.gt is not None else None
             ng = 0 if self.gt is not None else None
@@ -196,6 +178,40 @@ class IndependentPredictionWriter:
                             d_g = axial_diameter_mm(g, sx, sy)
                             if gt_recist_mm is not None and d_g > gt_recist_mm:
                                 gt_recist_mm = d_g
+
+            return pred_recist_mm, gt_recist_mm, ng, ni
+
+        return pred_counts, overlap_voxels, recist_slices, measure
+
+    def save(self, path: str | Path, overwrite: bool = False, *, hash_output: bool = True) -> dict[str, Any]:
+        """Stream all channels into a Zip64 compressed NPZ and return receipt metadata."""
+        if self.saved:
+            raise RuntimeError("IndependentPredictionWriter.save() already called")
+        if self.seen != self.prompt_ids:
+            missing = sorted(self.prompt_ids - self.seen)
+            raise ValueError(f"Prompted IDs never emitted a prediction: {missing}")
+
+        pred_counts, overlap_voxels, recist_slices, measure = self._statistics()
+
+        statuses = [
+            "no_recist"
+            if i not in self.prompt_ids
+            else ("predicted" if pred_counts[i] > 0 else "predicted_empty")
+            for i in self.ids
+        ]
+
+        rows: list[dict[str, Any]] = []
+        for k, lab in enumerate(self.ids):
+            pred_voxels = pred_counts[lab]
+            rlen_mm: float | None = None
+            zs = recist_slices.get(lab, [])
+            if lab in self.prompt_ids and len(zs) == 1:
+                try:
+                    rlen_mm = recist_length_mm(self.recist[zs[0]] == lab, self.spacing)
+                except ValueError:
+                    rlen_mm = None
+
+            pred_recist_mm, gt_recist_mm, ng, ni = measure(lab)
 
             if self.gt is not None:
                 assert ng is not None and ni is not None
@@ -266,10 +282,11 @@ class IndependentPredictionWriter:
                 write_member(archive, "spacing", self.spacing)
                 write_member(archive, "provenance_json", np.array(json.dumps(receipt)))
 
-            with zipfile.ZipFile(part) as archive:
-                bad = archive.testzip()
-                if bad is not None:
-                    raise ValueError(f"NPZ CRC check failed on member {bad}")
+            if self.verify_archive:
+                with zipfile.ZipFile(part) as archive:
+                    bad = archive.testzip()
+                    if bad is not None:
+                        raise ValueError(f"NPZ CRC check failed on member {bad}")
             os.replace(part, dest)
             receipt["output_sha256"] = sha256(dest) if hash_output else None
             self.saved = True

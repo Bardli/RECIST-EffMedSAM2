@@ -13,8 +13,12 @@ still spends wall time on explicitly requested audits. Uncomputed digests in the
 are JSON `null`, not verified hashes. SHA-keyed exemption manifests and confirmed nodal manifests
 still require input identity checks: the digest is calculated before profiling and reused, not recomputed.
 Direct `--exempt-ids` on one input does not require a digest. Weight-download checks, same-ID checks,
-prediction NPZ CRC verification and postprocessing are unchanged. The native CSV retains its original 22 columns and appends three [four-phase time and RAM measurements](docs/metrics_and_evaluation.md#model-run-measurements-appended-columns), for 25 columns including two GPU fields. Do not subtract
+postprocessing and standard-path NPZ CRC verification are unchanged. The native CSV retains its original 22 columns and appends three [four-phase time and RAM measurements](docs/metrics_and_evaluation.md#model-run-measurements-appended-columns), for 25 columns including two GPU fields. Do not subtract
 the whole gap between image preparation and inference from historical timings: it also includes writer setup.
+
+**Lower RAM and faster CPU Tiny inference:** add `--tiny-low-memory` to either Tiny entry point.
+For a folder of scans, optionally also add `--keep-model-loaded`. Without either flag, commands retain the
+original cold-start benchmark path. See [commands, scope and measurement rules](docs/tiny_cpu_performance.md).
 
 ## Installation
 
