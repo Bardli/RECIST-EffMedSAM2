@@ -47,6 +47,22 @@ def resolve_cfg(cfg: str | None, model_size: str) -> str:
     return "/" + str(cand)
 
 
+def _normalized_tensor(planes):
+    """Resize each selected plane independently, then apply the fixed training constants."""
+    import numpy as np
+    import torch
+    from utils.ct_inputs import resize_grayscale_to_rgb_and_resize
+
+    if planes.shape[1:] == (IMAGE_SIZE, IMAGE_SIZE):
+        rgb = np.repeat(planes[:, None], 3, axis=1).astype(np.float32, copy=False)
+    else:
+        rgb = resize_grayscale_to_rgb_and_resize(planes, IMAGE_SIZE)
+    tensor = torch.from_numpy(rgb)
+    tensor -= torch.tensor(IMAGENET_MEAN, dtype=torch.float32)[:, None, None]
+    tensor /= torch.tensor(IMAGENET_STD, dtype=torch.float32)[:, None, None]
+    return tensor
+
+
 def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("-i", "--input-dir", type=Path, required=nodal, default=Path("data/inputs"), help="Input NPZ file or folder")
@@ -122,7 +138,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
         auto_window_dir,
         discover_cases,
         load_gt,
-        resize_grayscale_to_rgb_and_resize,
+        stored_hu_input,
+        window_hu_planes,
         resolve_window_npz,
     )
     from utils.device_memory import reset_cuda_peaks
@@ -223,6 +240,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
                 # 2. Data load & decompression (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("data_loading_time"):
+                    raw = None
                     win_npz = resolve_window_npz(case_path, args.input_dir, window_dir)
                     with np.load(case_path, allow_pickle=False) as npz_data:
                         spacing = np.asarray(npz_data["spacing"])
@@ -231,14 +249,18 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         if win_npz is not None:
                             with np.load(win_npz, allow_pickle=False) as w_data:
                                 img_3d = abdomen_image(w_data, require_raw=False)
+                        elif args.tiny_low_memory and "intensity_encoding" in npz_data:
+                            raw = stored_hu_input(npz_data)
+                            img_3d = None  # Do not allocate a full windowed CT.
                         else:
                             img_3d = abdomen_image(npz_data, require_raw=args.require_raw_hu)
-                    if img_3d.shape != recist.shape:
-                        raise ValueError(f"Image shape {img_3d.shape} != RECIST shape {recist.shape}")
+                    original_shape = raw[0].shape if raw is not None else img_3d.shape
+                    if original_shape != recist.shape:
+                        raise ValueError(f"Image shape {original_shape} != RECIST shape {recist.shape}")
 
                 # 3. Resize + RGB + ImageNet norm + RECIST prompt extraction (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("image_preprocessing_time"):
-                    video_height, video_width = img_3d.shape[1], img_3d.shape[2]
+                    video_height, video_width = original_shape[1:]
                     slices_by_label = find_recist_slices(recist)
                     all_slices = slices_by_label
                     axes = {}
@@ -260,7 +282,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         z_span = diameter * (((spacing[0] + spacing[1]) / 2.0) / spacing[2])
                         half_z = int(z_span * Z_SLAB_SCALE / 2.0)
                         z_lo = max(0, z_mid_orig - half_z)
-                        z_hi = min(img_3d.shape[0] - 1, z_mid_orig + half_z)
+                        z_hi = min(original_shape[0] - 1, z_mid_orig + half_z)
                         z_mid = z_mid_orig - z_lo
                         if nodal:
                             axes[ulab]["z_bounds_inclusive"] = [z_lo, z_hi]
@@ -272,21 +294,22 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     if args.tiny_low_memory:
                         needed = sorted({z for _, _, lo, hi, _, _ in prepared_prompts for z in range(lo, hi + 1)})
                         lookup = {z: i for i, z in enumerate(needed)}
-                        image_for_resize = img_3d[needed]
-                    else:
-                        image_for_resize = img_3d
-                    if (video_height, video_width) != (IMAGE_SIZE, IMAGE_SIZE):
-                        img_resized = resize_grayscale_to_rgb_and_resize(image_for_resize, IMAGE_SIZE)
-                    else:
-                        img_resized = np.repeat(image_for_resize[:, None], 3, axis=1).astype(np.float32, copy=False)
-                    img_tensor = torch.from_numpy(img_resized)
-                    img_tensor -= torch.tensor(IMAGENET_MEAN, dtype=torch.float32)[:, None, None]
-                    img_tensor /= torch.tensor(IMAGENET_STD, dtype=torch.float32)[:, None, None]
 
-                    del image_for_resize
-                original_shape = img_3d.shape
+                    if raw is None:
+                        img_tensor = _normalized_tensor(img_3d[needed] if args.tiny_low_memory else img_3d)
+
+                window_metadata = {}
+                if raw is not None:
+                    # Preserve phase definitions: only the HU/window step is charged to Load CT.
+                    with profiler.phase("data_loading_time"):
+                        packed = window_hu_planes(raw, needed)
+                        del raw
+                    with profiler.phase("image_preprocessing_time"):
+                        img_tensor = _normalized_tensor(packed)
+                        del packed
+                    window_metadata = {"raw_hu_window_z_count": len(needed), "raw_hu_source_z_count": original_shape[0]}
                 if args.tiny_low_memory:
-                    del img_3d, img_resized
+                    del img_3d
 
                 exempt_ids = policy.ids_for(source_sha, set(slices_by_label)) if policy is not None else None
                 policy_info = {} if policy is None else {
@@ -294,6 +317,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     "exemption_manifest_sha256": policy.manifest_sha256,
                 }
                 metadata = {
+                    **window_metadata,
                     "dataset": dataset_label,
                     "case_id": case_id,
                     "model_name": model_name,
@@ -373,6 +397,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                 record = profiler.finalize(
                     use_ru_maxrss=(idx == 0),
                     extra_metadata={
+                        **window_metadata,
                         "dataset": dataset_label,
                         "case_id": case_id,
                         "model_name": model_name,

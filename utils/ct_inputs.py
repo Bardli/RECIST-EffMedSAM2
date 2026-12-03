@@ -10,18 +10,59 @@ ENCODING = "nifti_stored_scaled_v1"
 _UNIT_TOL = 1e-5
 
 
-def raw_hu(data) -> np.ndarray:
-    """Reconstruct float64 Hounsfield units from a ``nifti_stored_scaled_v1`` NPZ."""
+def stored_hu_input(data) -> tuple[np.ndarray, float, float]:
+    """Read the stored CT once and validate its encoding, shape and scale."""
     if "intensity_encoding" not in data or str(data["intensity_encoding"].item()) != ENCODING:
         raise ValueError("Raw HU requires nifti_stored_scaled_v1 NPZ; uint8 inputs cannot restore HU")
     stored = data["imgs"]
     slope, intercept = float(data["hu_slope"]), float(data["hu_intercept"])
     if stored.ndim != 3 or not np.isfinite([slope, intercept]).all() or slope == 0:
         raise ValueError("Invalid stored CT or NIfTI scaling")
+    return stored, slope, intercept
+
+
+def raw_hu(data) -> np.ndarray:
+    """Reconstruct float64 Hounsfield units from a ``nifti_stored_scaled_v1`` NPZ."""
+    stored, slope, intercept = stored_hu_input(data)
     hu = stored.astype(np.float64) * slope + intercept
     if not np.isfinite(hu).all():
         raise ValueError("Non-finite CT intensities")
     return hu
+
+
+def window_hu_planes(raw: tuple[np.ndarray, float, float], z_indices: list[int]) -> np.ndarray:
+    """Return only the requested axial planes, in ascending source order.
+
+    The raw member and validation still cover the whole CT. For integer inputs
+    an affine map with finite endpoint results is finite over the dtype domain;
+    otherwise validate decoded HU on skipped planes too, before clipping.
+    """
+    stored, slope, intercept = raw
+    depth, height, width = stored.shape
+    if (any(not isinstance(z, (int, np.integer)) or isinstance(z, bool) or not 0 <= z < depth
+            for z in z_indices) or any(a >= b for a, b in zip(z_indices, z_indices[1:]))):
+        raise ValueError("Z indices must be sorted, unique, and inside the source CT")
+    output = np.empty((len(z_indices), height, width), dtype=np.float32)
+    safe_domain = False
+    if stored.dtype.kind in "iu":
+        lim = np.iinfo(stored.dtype)
+        endpoints = np.array([lim.min, lim.max], dtype=np.float64)
+        with np.errstate(over="ignore", invalid="ignore"):
+            safe_domain = bool(np.isfinite(endpoints * slope + intercept).all())
+    work = np.empty((height, width), dtype=np.float64)
+    positions = {z: i for i, z in enumerate(z_indices)}
+    for z in (z_indices if safe_domain else range(depth)):
+        np.copyto(work, stored[z], casting="unsafe")
+        np.multiply(work, slope, out=work)
+        np.add(work, intercept, out=work)
+        if not safe_domain and not np.isfinite(work).all():
+            raise ValueError("Non-finite CT intensities")
+        if z in positions:
+            np.clip(work, -160.0, 240.0, out=work)
+            np.add(work, 160.0, out=work)
+            np.divide(work, 400.0, out=work)
+            output[positions[z]] = work  # cast to float32 only once, as in abdomen_image
+    return output
 
 
 def abdomen_image(data, require_raw: bool = False) -> np.ndarray:
