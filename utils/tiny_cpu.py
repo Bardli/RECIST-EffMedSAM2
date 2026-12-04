@@ -57,6 +57,9 @@ class SparseChannel:
     def __getitem__(self, z):
         return self.planes.get(z, self.zero)
 
+    def __len__(self):
+        return self.shape[0]
+
     def __iter__(self):
         return (self[z] for z in range(self.shape[0]))
 
@@ -159,6 +162,17 @@ class SparsePredictionWriter(IndependentPredictionWriter):
                     gt[lab] if has_gt else None, inter[lab] if has_gt else None)
 
         return pred, overlap, self.seed_slices, measure
+
+    def _stream_channels(self, stream):
+        if not getattr(self, "reuse_zero_bytes", False):
+            return super()._stream_channels(stream)
+        # segs.npy is uint8, C-order; an absent plane emits exactly H*W zero bytes.
+        zero_bytes = bytes(self.shape[1] * self.shape[2])
+        for lab in self.ids:
+            occupied = self.channels[lab].planes
+            for z in range(self.shape[0]):
+                plane = occupied.get(z)
+                stream.write(zero_bytes if plane is None else np.ascontiguousarray(plane).tobytes())
 
     def close(self):
         self.channels.clear()

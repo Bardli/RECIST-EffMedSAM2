@@ -18,7 +18,7 @@ the whole gap between image preparation and inference from historical timings: i
 
 **Lower RAM and faster CPU Tiny inference:** add `--tiny-low-memory` to either Tiny entry point.
 For a folder of scans, optionally also add `--keep-model-loaded`. Without either flag, commands retain the
-original cold-start benchmark path. See [commands, scope and measurement rules](docs/tiny_cpu_performance.md).
+original cold-start benchmark path. See [commands, scope and measurement rules](docs/tiny_cpu_performance.md). For sparse GT/RECIST input and the 23-column CPU export, see the [Tiny CPU benchmark guide](docs/tiny_cpu_benchmark.md).
 
 ## Installation
 

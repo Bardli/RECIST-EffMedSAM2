@@ -104,6 +104,12 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
                     help="Use sparse planes, packed slabs and a per-case feature cache (CPU Tiny only)")
     ap.add_argument("--keep-model-loaded", action="store_true",
                     help="Reuse only model weights across CPU Tiny scans; requires --tiny-low-memory")
+    ap.add_argument("--tiny-sparse-label-io", action="store_true",
+                    help="CPU Tiny: compact integer label planes and reuse zero output bytes")
+    ap.add_argument("--paired-load-trace", action="store_true", help="Linux-only diagnostic RSS and weak-ref markers, not extra samples for the published metrics")
+    ap.add_argument("--benchmark-cpu-report", action="store_true",
+                    help="Strict cold Tiny CPU benchmark: diagnostic stage timers + results_cpu23.csv")
+    ap.add_argument("--benchmark-roster", type=Path, help="One frozen dataset/input/route target manifest")
     ap.add_argument("--overwrite", action="store_true")
     if nodal:
         ap.add_argument("--nodal-manifest", required=True, type=Path, help="Hash-bound confirmed short-axis IDs for this input")
@@ -112,6 +118,29 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
 
 def main(argv=None, *, nodal: bool = False) -> int:
     args = build_parser(nodal=nodal).parse_args(argv)
+    from utils.stage_timer import StageTimers
+    if args.tiny_sparse_label_io and (not args.tiny_low_memory or args.model_size != "tiny" or args.device != "cpu"):
+        raise SystemExit("--tiny-sparse-label-io requires --tiny-low-memory and CPU Tiny")
+    strict = args.benchmark_cpu_report
+    if args.paired_load_trace and not strict:
+        raise SystemExit("--paired-load-trace needs strict CPU benchmark mode")
+    if strict and (args.device != "cpu" or args.model_size != "tiny" or args.num_threads != 1
+                   or not args.tiny_low_memory or args.keep_model_loaded or args.overwrite
+                   or args.postprocess != "moving_centroid" or args.sample_interval != 0.1):
+        raise SystemExit("--benchmark-cpu-report requires cold single-thread CPU Tiny, low memory, "
+                         "moving_centroid, 0.1 s sampling and no overwrite")
+    if bool(args.benchmark_roster) != strict:
+        raise SystemExit("Pass --benchmark-cpu-report and --benchmark-roster together")
+    if strict and (not args.input_dir.is_file() or args.input_dir.suffix.lower() != ".npz"
+                   or args.model_name not in (None, "EffMedSAM2") or args.shift != 0 or args.cfg
+                   or args.gts_path or args.dataset not in ("CancerVerse","MerlinPlus","EAY131")):
+        raise SystemExit("Strict reporting requires an explicit cohort, one physical NPZ and the published Tiny protocol")
+    if strict and args.output_dir.exists() and any(args.output_dir.iterdir()):
+        raise SystemExit("Strict CPU report requires a fresh or empty output directory")
+    run_clock = StageTimers(strict)
+    if strict:
+        from utils.cpu_report import read_scope
+        scope = run_clock.call("read_benchmark_roster", read_scope, args.benchmark_roster, args, nodal)
     if args.num_threads < 1:
         raise SystemExit("--num-threads must be >= 1")
 
@@ -120,7 +149,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
     if args.keep_model_loaded and not args.tiny_low_memory:
         raise SystemExit("--keep-model-loaded requires --tiny-low-memory")
     try:
-        policy = load_policy(args)
+        policy = run_clock.call("load_exemption_policy", load_policy, args)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"Invalid exemption policy: {exc}") from exc
     configure_device_env(args.device, args.gpu_index)
@@ -128,7 +157,11 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
     import numpy as np
     from utils.nodal import bind_request, derived_geometry
-    nodal_ids, nodal_meta = bind_request(args) if nodal else (None, {})
+    nodal_ids, nodal_meta = run_clock.call("bind_nodal_manifest", bind_request, args) if nodal else (None, {})
+    if strict and nodal and (nodal_ids != {int(k) for k in scope["gt_voxels"]}
+                             or nodal_meta["source_sha256"] != scope["input_sha256"]
+                             or nodal_meta["window_sha256"] != scope["window_sha256"]):
+        raise ValueError("Nodal protocol differs from frozen benchmark roster")
     import torch
     from efficient_track_anything.build_efficienttam import build_efficienttam_video_predictor_npz
 
@@ -183,7 +216,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
     torch_device = torch.device("cuda:0" if args.device == "cuda" else "cpu")
     dataset_label = args.dataset or (args.input_dir.parent.name if args.input_dir.is_file() else args.input_dir.name)
-    ckpt_sha = sha256(ckpt_path) if args.audit_hashes else None
+    ckpt_sha = run_clock.call("checkpoint_hash", sha256, ckpt_path) if args.audit_hashes else None
 
     records: list[dict] = []
     failures = 0
@@ -193,6 +226,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
     writer_type = SparsePredictionWriter if args.tiny_low_memory else IndependentPredictionWriter
 
     for idx, case_path in enumerate(cases):
+        clock = StageTimers(strict)
         case_id = case_path.stem
         out_npz = pred_dir / case_path.name
         metrics_json = metrics_dir / f"{case_id}.metrics.json"
@@ -202,7 +236,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
         if nodal:
             source_sha = nodal_meta["source_sha256"]  # bind_request already verified it.
         elif args.audit_hashes or (policy is not None and policy.by_input is not None):
-            source_sha = sha256(case_path)
+            source_sha = clock.call("input_hash", sha256, case_path)
         else:
             source_sha = None
         if metrics_json.exists():
@@ -240,100 +274,121 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
                 # 2. Data load & decompression (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("data_loading_time"):
+                    trace = None
+                    if args.paired_load_trace:
+                        from utils.load_trace import LoadTrace
+                        trace = LoadTrace(profiler._start_mono)
+                    if trace: trace.mark("before_recist")
                     raw = None
-                    win_npz = resolve_window_npz(case_path, args.input_dir, window_dir)
+                    win_npz = clock.call("resolve_window_source", resolve_window_npz, case_path, args.input_dir, window_dir)
                     with np.load(case_path, allow_pickle=False) as npz_data:
-                        spacing = np.asarray(npz_data["spacing"])
-                        recist = np.asarray(npz_data["recist"])
-                        gts_3d, _ = load_gt(npz_data, args.gt_key, case_path.name, args.gts_path)
+                        with clock.stage("read_spacing_recist_gt"):
+                            spacing = np.asarray(npz_data["spacing"])
+                            recist = np.asarray(npz_data["recist"])
+                            if trace: trace.mark("recist_decoded",recist=recist)
+                            if args.tiny_sparse_label_io:
+                                from utils.sparse_labels import compact_labels
+                                recist = clock.call("compact_recist", compact_labels, recist)
+                            if trace: trace.mark("after_recist_policy")
+                            gts_3d, _ = load_gt(npz_data, args.gt_key, case_path.name, args.gts_path)
+                            if trace: trace.mark("gt_decoded",gt=gts_3d)
+                            if args.tiny_sparse_label_io:
+                                gts_3d = clock.call("compact_gt", compact_labels, gts_3d)
+                            if trace: trace.mark("after_gt_policy_before_image")
                         if win_npz is not None:
-                            with np.load(win_npz, allow_pickle=False) as w_data:
-                                img_3d = abdomen_image(w_data, require_raw=False)
+                            with clock.stage("load_window_twin"):
+                                with np.load(win_npz, allow_pickle=False) as w_data:
+                                    img_3d = abdomen_image(w_data, require_raw=False)
                         elif args.tiny_low_memory and "intensity_encoding" in npz_data:
-                            raw = stored_hu_input(npz_data)
+                            raw = clock.call("decode_stored_hu", stored_hu_input, npz_data)
                             img_3d = None  # Do not allocate a full windowed CT.
                         else:
-                            img_3d = abdomen_image(npz_data, require_raw=args.require_raw_hu)
+                            img_3d = clock.call("load_image_and_window", abdomen_image, npz_data, require_raw=args.require_raw_hu)
+                    if trace: trace.mark("image_ready",image=raw[0] if raw is not None else img_3d)
                     original_shape = raw[0].shape if raw is not None else img_3d.shape
                     if original_shape != recist.shape:
                         raise ValueError(f"Image shape {original_shape} != RECIST shape {recist.shape}")
 
                 # 3. Resize + RGB + ImageNet norm + RECIST prompt extraction (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("image_preprocessing_time"):
-                    video_height, video_width = original_shape[1:]
-                    slices_by_label = find_recist_slices(recist)
-                    all_slices = slices_by_label
-                    axes = {}
-                    if nodal_ids is not None:
-                        if not nodal_ids <= set(slices_by_label):
-                            raise ValueError("Unknown or unprompted confirmed lesion IDs")
-                        slices_by_label = {i: slices_by_label[i] for i in sorted(nodal_ids)}
-                    prepared_prompts: list[tuple[int, int, int, int, int, np.ndarray]] = []
-                    for ulab, z_indices in slices_by_label.items():
-                        if len(z_indices) != 1:
-                            raise ValueError(f"Expected 1 RECIST slice for ID {ulab}, got {z_indices}")
-                        z_mid_orig = z_indices[0]
-                        recist_2d = (recist[z_mid_orig] == ulab).astype(np.uint8)
-                        if nodal:
-                            axes[ulab] = derived_geometry(recist_2d, spacing, z_mid_orig)
-                            diameter = axes[ulab]["diameter_px"]
-                        else:
-                            diameter = recist_diameter(recist_2d)
-                        z_span = diameter * (((spacing[0] + spacing[1]) / 2.0) / spacing[2])
-                        half_z = int(z_span * Z_SLAB_SCALE / 2.0)
-                        z_lo = max(0, z_mid_orig - half_z)
-                        z_hi = min(original_shape[0] - 1, z_mid_orig + half_z)
-                        z_mid = z_mid_orig - z_lo
-                        if nodal:
-                            axes[ulab]["z_bounds_inclusive"] = [z_lo, z_hi]
-                            box_2d = np.array(axes[ulab]["box_xyxy"])
-                        else:
-                            box_2d = recist_bbox(recist_2d, scale=BOX_SCALE, shift=args.shift)
-                        prepared_prompts.append((ulab, z_mid_orig, z_lo, z_hi, z_mid, box_2d))
+                    with clock.stage("prepare_recist_boxes_and_slabs"):
+                        video_height, video_width = original_shape[1:]
+                        slices_by_label = find_recist_slices(recist)
+                        all_slices = slices_by_label
+                        axes = {}
+                        if nodal_ids is not None:
+                            if not nodal_ids <= set(slices_by_label):
+                                raise ValueError("Unknown or unprompted confirmed lesion IDs")
+                            slices_by_label = {i: slices_by_label[i] for i in sorted(nodal_ids)}
+                        prepared_prompts: list[tuple[int, int, int, int, int, np.ndarray]] = []
+                        for ulab, z_indices in slices_by_label.items():
+                            if len(z_indices) != 1:
+                                raise ValueError(f"Expected 1 RECIST slice for ID {ulab}, got {z_indices}")
+                            z_mid_orig = z_indices[0]
+                            recist_2d = (recist[z_mid_orig] == ulab).astype(np.uint8)
+                            if nodal:
+                                axes[ulab] = derived_geometry(recist_2d, spacing, z_mid_orig)
+                                diameter = axes[ulab]["diameter_px"]
+                            else:
+                                diameter = recist_diameter(recist_2d)
+                            z_span = diameter * (((spacing[0] + spacing[1]) / 2.0) / spacing[2])
+                            half_z = int(z_span * Z_SLAB_SCALE / 2.0)
+                            z_lo = max(0, z_mid_orig - half_z)
+                            z_hi = min(original_shape[0] - 1, z_mid_orig + half_z)
+                            z_mid = z_mid_orig - z_lo
+                            if nodal:
+                                axes[ulab]["z_bounds_inclusive"] = [z_lo, z_hi]
+                                box_2d = np.array(axes[ulab]["box_xyxy"])
+                            else:
+                                box_2d = recist_bbox(recist_2d, scale=BOX_SCALE, shift=args.shift)
+                            prepared_prompts.append((ulab, z_mid_orig, z_lo, z_hi, z_mid, box_2d))
 
-                    if args.tiny_low_memory:
-                        needed = sorted({z for _, _, lo, hi, _, _ in prepared_prompts for z in range(lo, hi + 1)})
-                        lookup = {z: i for i, z in enumerate(needed)}
-
+                        if args.tiny_low_memory:
+                            needed = sorted({z for _, _, lo, hi, _, _ in prepared_prompts for z in range(lo, hi + 1)})
+                            lookup = {z: i for i, z in enumerate(needed)}
                     if raw is None:
-                        img_tensor = _normalized_tensor(img_3d[needed] if args.tiny_low_memory else img_3d)
-
+                        with clock.stage("resize_and_normalize"):
+                            img_tensor = _normalized_tensor(img_3d[needed] if args.tiny_low_memory else img_3d)
                 window_metadata = {}
                 if raw is not None:
                     # Preserve phase definitions: only the HU/window step is charged to Load CT.
                     with profiler.phase("data_loading_time"):
-                        packed = window_hu_planes(raw, needed)
+                        packed = clock.call("window_selected_planes", window_hu_planes, raw, needed)
                         del raw
                     with profiler.phase("image_preprocessing_time"):
-                        img_tensor = _normalized_tensor(packed)
+                        img_tensor = clock.call("resize_and_normalize", _normalized_tensor, packed)
                         del packed
                     window_metadata = {"raw_hu_window_z_count": len(needed), "raw_hu_source_z_count": original_shape[0]}
                 if args.tiny_low_memory:
                     del img_3d
 
-                exempt_ids = policy.ids_for(source_sha, set(slices_by_label)) if policy is not None else None
-                policy_info = {} if policy is None else {
-                    "exemption_source": "manifest" if policy.by_input is not None else "cli",
-                    "exemption_manifest_sha256": policy.manifest_sha256,
-                }
-                metadata = {
-                    **window_metadata,
-                    "dataset": dataset_label,
-                    "case_id": case_id,
-                    "model_name": model_name,
-                    **({"tiny_cpu_path": "low_memory", "keep_model_loaded": args.keep_model_loaded}
-                       if args.tiny_low_memory else {}),
-                    "device": args.device,
-                    "postprocess": args.postprocess,
-                    **({**nodal_meta, "nodal_geometry": axes} if nodal else {}),
-                    "source_npz": str(case_path),
-                    "source_sha256": source_sha,
-                    **policy_info,
-                    "checkpoint_path": str(ckpt_path),
-                    "checkpoint_sha256": ckpt_sha,
-                }
-
-                with writer_type(
+                with clock.stage("policy_and_metadata"):
+                    exempt_ids = policy.ids_for(source_sha, set(slices_by_label)) if policy is not None else None
+                    if strict and (set(exempt_ids or ()) != set(scope["exempt_ids"])
+                                   or not set(map(int, scope["gt_voxels"])).issubset(slices_by_label)):
+                        raise ValueError("Prompt or exemption mismatch for benchmark roster")
+                    policy_info = {} if policy is None else {
+                        "exemption_source": "manifest" if policy.by_input is not None else "cli",
+                        "exemption_manifest_sha256": policy.manifest_sha256,
+                    }
+                    metadata = {
+                        **window_metadata,
+                        **({"tiny_sparse_label_io": True} if args.tiny_sparse_label_io else {}),
+                        "dataset": dataset_label,
+                        "case_id": case_id,
+                        "model_name": model_name,
+                        **({"tiny_cpu_path": "low_memory", "keep_model_loaded": args.keep_model_loaded}
+                           if args.tiny_low_memory else {}),
+                        "device": args.device,
+                        "postprocess": args.postprocess,
+                        **({**nodal_meta, "nodal_geometry": axes} if nodal else {}),
+                        "source_npz": str(case_path),
+                        "source_sha256": source_sha,
+                        **policy_info,
+                        "checkpoint_path": str(ckpt_path),
+                        "checkpoint_sha256": ckpt_sha,
+                    }
+                with clock.writer(writer_type,
                     shape=original_shape,
                     recist=recist,
                     spacing=spacing,
@@ -343,39 +398,46 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     scratch=args.scratch,
                     **({"verify_archive": args.audit_hashes, "seed_slices": all_slices} if args.tiny_low_memory else {}),
                 ) as writer:
+                    if args.tiny_sparse_label_io:
+                        writer.reuse_zero_bytes = True
+                    if strict:
+                        writer.stage_timer = clock
                     # 4. Pure model inference (counted in total_model_time_load_infer_post_s)
                     with profiler.phase("model_inference_time"):
                         cache = frame_cache(predictor) if args.tiny_low_memory else nullcontext()
                         with torch.inference_mode(), cache as frame_offset:
                             for ulab, z_mid_orig, z_lo, z_hi, z_mid, box_2d in prepared_prompts:
                                 with profiler.lesion_inference(ulab):
-                                    if frame_offset is None:
-                                        img_crop = img_tensor[z_lo : z_hi + 1]
-                                    else:
-                                        frame_offset(z_lo)
-                                        img_crop = img_tensor[lookup[z_lo] : lookup[z_hi] + 1]
-                                    writer.mark_attempted(ulab)
-                                    state = predictor.init_state(img_crop, video_height, video_width)
-                                    _, _, logits = predictor.add_new_points_or_box(
-                                        inference_state=state, frame_idx=z_mid, obj_id=1, box=box_2d
-                                    )
-                                    mask_prompt = (logits[0] > 0.0).squeeze(0).cpu().numpy().astype(np.uint8)
-                                    _, _, masks = predictor.add_new_mask(state, frame_idx=z_mid, obj_id=1, mask=mask_prompt)
-                                    writer.write_slice(ulab, z_mid_orig, (masks[0] > 0.0).cpu().numpy()[0])
-                                    for fi, _, lg in predictor.propagate_in_video(state, start_frame_idx=z_mid, reverse=False):
-                                        writer.write_slice(ulab, z_lo + int(fi), (lg[0] > 0.0).cpu().numpy()[0])
-
-                                    predictor.reset_state(state)
-                                    state = predictor.init_state(img_crop, video_height, video_width)
-                                    predictor.add_new_mask(state, frame_idx=z_mid, obj_id=1, mask=mask_prompt)
-                                    for fi, _, lg in predictor.propagate_in_video(state, start_frame_idx=z_mid, reverse=True):
-                                        writer.write_slice(ulab, z_lo + int(fi), (lg[0] > 0.0).cpu().numpy()[0])
-                                    predictor.reset_state(state)
-
+                                    with clock.stage("seed_and_initialize"):
+                                        if frame_offset is None:
+                                            img_crop = img_tensor[z_lo : z_hi + 1]
+                                        else:
+                                            frame_offset(z_lo)
+                                            img_crop = img_tensor[lookup[z_lo] : lookup[z_hi] + 1]
+                                        writer.mark_attempted(ulab)
+                                        state = predictor.init_state(img_crop, video_height, video_width)
+                                        _, _, logits = predictor.add_new_points_or_box(
+                                            inference_state=state, frame_idx=z_mid, obj_id=1, box=box_2d
+                                        )
+                                        mask_prompt = (logits[0] > 0.0).squeeze(0).cpu().numpy().astype(np.uint8)
+                                        _, _, masks = predictor.add_new_mask(state, frame_idx=z_mid, obj_id=1, mask=mask_prompt)
+                                        writer.write_slice(ulab, z_mid_orig, (masks[0] > 0.0).cpu().numpy()[0])
+                                    with clock.stage("forward_propagation_and_write"):
+                                        for fi, _, lg in predictor.propagate_in_video(state, start_frame_idx=z_mid, reverse=False):
+                                            writer.write_slice(ulab, z_lo + int(fi), (lg[0] > 0.0).cpu().numpy()[0])
+                                    with clock.stage("reverse_initialize"):
+                                        predictor.reset_state(state)
+                                        state = predictor.init_state(img_crop, video_height, video_width)
+                                        predictor.add_new_mask(state, frame_idx=z_mid, obj_id=1, mask=mask_prompt)
+                                    with clock.stage("reverse_propagation_and_write"):
+                                        for fi, _, lg in predictor.propagate_in_video(state, start_frame_idx=z_mid, reverse=True):
+                                            writer.write_slice(ulab, z_lo + int(fi), (lg[0] > 0.0).cpu().numpy()[0])
+                                        predictor.reset_state(state)
                     if args.tiny_low_memory:
-                        if prepared_prompts:
-                            del img_crop, state, logits, mask_prompt, masks
-                        del img_tensor
+                        with clock.stage("release_image_tensors"):
+                            if prepared_prompts:
+                                del img_crop, state, logits, mask_prompt, masks
+                            del img_tensor
                     # 5. Final postprocess (counted in total_model_time_load_infer_post_s) + save final NPZ only
                     receipt = finalize_and_save_predictions(
                         writer,
@@ -388,16 +450,17 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         scratch=args.scratch,
                     )
 
-                del predictor
-                predictor = None
-                gc.collect()
-                if torch_device.type == "cuda":
-                    torch.cuda.empty_cache()
-
+                with clock.stage("case_cleanup"):
+                    del predictor
+                    predictor = None
+                    gc.collect()
+                    if torch_device.type == "cuda":
+                        torch.cuda.empty_cache()
                 record = profiler.finalize(
                     use_ru_maxrss=(idx == 0),
                     extra_metadata={
                         **window_metadata,
+                        **({"tiny_sparse_label_io": True} if args.tiny_sparse_label_io else {}),
                         "dataset": dataset_label,
                         "case_id": case_id,
                         "model_name": model_name,
@@ -443,10 +506,14 @@ def main(argv=None, *, nodal: bool = False) -> int:
         assert record is not None
         if record["status"] == "ok":
             record.update(source_sha256=source_sha, checkpoint_sha256=ckpt_sha,
-                          output_sha256=sha256(out_npz) if args.audit_hashes else None)
-        write_json_atomic(metrics_json, record)
+                          output_sha256=clock.call("prediction_hash", sha256, out_npz) if args.audit_hashes else None)
+        if strict:
+            record["cpu_stage_timers_v1"] = clock.report()
+            if args.paired_load_trace and record["status"] == "ok":
+                record["load_trace_v1"] = trace.events
+        run_clock.call("write_metrics_json", write_json_atomic, metrics_json, record)
         if args.plots:
-            plot_case(record, plots_dir)
+            run_clock.call("plot_case", plot_case, record, plots_dir)
         records.append(record)
         m = record["metrics"]
         print(
@@ -455,7 +522,21 @@ def main(argv=None, *, nodal: bool = False) -> int:
             f"MaxRAM={m['MaxRAM_MB']:.1f}MB"
         )
 
-    csv_path = write_model_csv(records, out_dir)
+    csv_path = run_clock.call("write_native_csv", write_model_csv, records, out_dir)
+    if strict:
+        from utils.cpu_report import export_cpu_report
+        if not all(records[0]["phase_spans"].get(k) for k in (
+                "model_loading_time", "data_loading_time", "image_preprocessing_time",
+                "model_inference_time", "postprocessing_time", "output_saving_time")):
+            raise RuntimeError("Incomplete six-stage timing record")
+        with run_clock.stage("write_cpu23_csv"):
+            export_cpu_report(csv_path, records, scope)
+        write_json_atomic(out_dir / "report_timers.json", dict(run_clock.report(), invocation={
+            "schema": "tiny-cpu23-timing-v1", "dataset": scope["dataset"],
+            "input_task": scope["input_task"], "route": scope["route"],
+            "source_sample_id": scope["source_sample_id"], "executed_rows": len(records[0]["rows"]),
+            "retained_rows": len(scope["gt_voxels"]), "sparse_label_io": args.tiny_sparse_label_io,
+        }))
     print(f"Saved: {csv_path}")
     return 1 if failures else 0
 

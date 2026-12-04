@@ -14,7 +14,7 @@ python infer_nodal.py tiny -i /path/to/case.npz -o runs/nodal-compact --nodal-ma
 
 If the reference run requires a windowed twin, supply the identical `--window-dir`. For an optional model-only checkpoint, run
 `python scripts/export_tiny_weights.py assets/RECIST-EffTiny-m8/checkpoints/checkpoint_40.pt tiny-model-only.pt`
-once, then pass `--checkpoint tiny-model-only.pt`. The converter verifies the official source digest and each output tensor. The training file is not changed. Using the original checkpoint directly is supported.
+once, then pass `--checkpoint tiny-model-only.pt`. The converter verifies the official source digest and each output tensor. The training file is not changed. For sparse GT/RECIST input and paired load diagnostics, see [Tiny CPU benchmark](tiny_cpu_benchmark.md). Using the original checkpoint directly is supported.
 
 For encoded raw-HU NPZ without a window twin, only the **union of the original RECIST Z slabs** is windowed, resized and normalized. Gaps are not filled and overlapping planes are windowed once. The stored NPZ member still decompresses in full. Each selected plane uses the original float64 HU scale and L40/W400 calculation, then casts once to float32. Skipped planes cannot hide invalid HU: finite integer ranges are checked from their dtype bounds; other inputs are checked plane by plane. The subsequent ImageNet normalization uses the same fixed channel constants. GT, prompts and saved predictions stay on the original full grid; supplied window twins keep their old route. The native metrics JSON records `raw_hu_window_z_count` and `raw_hu_source_z_count` for this path; the CSV schema does not change. Windowing remains charged to CT loading, not to the four model phases.
 

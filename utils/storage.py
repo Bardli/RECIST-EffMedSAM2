@@ -1,6 +1,7 @@
 """Independent-instance prediction schema v2 storage (disk-backed streamed NPZ)."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -183,6 +184,12 @@ class IndependentPredictionWriter:
 
         return pred_counts, overlap_voxels, recist_slices, measure
 
+    def _stream_channels(self, stream):
+        for lab in self.ids:
+            self.channels[lab].flush()
+            for plane in self.channels[lab]:
+                stream.write(np.ascontiguousarray(plane).tobytes())
+
     def save(self, path: str | Path, overwrite: bool = False, *, hash_output: bool = True) -> dict[str, Any]:
         """Stream all channels into a Zip64 compressed NPZ and return receipt metadata."""
         if self.saved:
@@ -191,109 +198,110 @@ class IndependentPredictionWriter:
             missing = sorted(self.prompt_ids - self.seen)
             raise ValueError(f"Prompted IDs never emitted a prediction: {missing}")
 
-        pred_counts, overlap_voxels, recist_slices, measure = self._statistics()
+        timer = getattr(self, "stage_timer", None)
+        stage = timer.stage if timer is not None else lambda _: nullcontext()
+        with stage("score_same_id_and_measure"):
+            pred_counts, overlap_voxels, recist_slices, measure = self._statistics()
 
-        statuses = [
-            "no_recist"
-            if i not in self.prompt_ids
-            else ("predicted" if pred_counts[i] > 0 else "predicted_empty")
-            for i in self.ids
-        ]
+            statuses = [
+                "no_recist"
+                if i not in self.prompt_ids
+                else ("predicted" if pred_counts[i] > 0 else "predicted_empty")
+                for i in self.ids
+            ]
 
-        rows: list[dict[str, Any]] = []
-        for k, lab in enumerate(self.ids):
-            pred_voxels = pred_counts[lab]
-            rlen_mm: float | None = None
-            zs = recist_slices.get(lab, [])
-            if lab in self.prompt_ids and len(zs) == 1:
-                try:
-                    rlen_mm = recist_length_mm(self.recist[zs[0]] == lab, self.spacing)
-                except ValueError:
-                    rlen_mm = None
+            rows: list[dict[str, Any]] = []
+            for k, lab in enumerate(self.ids):
+                pred_voxels = pred_counts[lab]
+                rlen_mm: float | None = None
+                zs = recist_slices.get(lab, [])
+                if lab in self.prompt_ids and len(zs) == 1:
+                    try:
+                        rlen_mm = recist_length_mm(self.recist[zs[0]] == lab, self.spacing)
+                    except ValueError:
+                        rlen_mm = None
 
-            pred_recist_mm, gt_recist_mm, ng, ni = measure(lab)
+                pred_recist_mm, gt_recist_mm, ng, ni = measure(lab)
 
-            if self.gt is not None:
-                assert ng is not None and ni is not None
-                denom = ng + pred_voxels
-                dice: float | None = (2.0 * ni / denom) if denom > 0 else 1.0
-            else:
-                dice = None
+                if self.gt is not None:
+                    assert ng is not None and ni is not None
+                    denom = ng + pred_voxels
+                    dice: float | None = (2.0 * ni / denom) if denom > 0 else 1.0
+                else:
+                    dice = None
 
-            rows.append(
-                dict(
-                    channel_index=k,
-                    gt_id=lab,
-                    recist_id=lab if lab in self.prompt_ids else None,
-                    ground_truth_recist_length_mm=gt_recist_mm,
-                    predicted_recist_length_mm=pred_recist_mm,
-                    recist_prompt_length_mm=rlen_mm,
-                    prediction_id=lab,
-                    status=statuses[k],
-                    gt_voxels=ng,
-                    pred_voxels=pred_voxels,
-                    intersection=ni,
-                    dice=dice,
-                    score_protocol="independent_same_id_raw_v2",
+                rows.append(
+                    dict(
+                        channel_index=k,
+                        gt_id=lab,
+                        recist_id=lab if lab in self.prompt_ids else None,
+                        ground_truth_recist_length_mm=gt_recist_mm,
+                        predicted_recist_length_mm=pred_recist_mm,
+                        recist_prompt_length_mm=rlen_mm,
+                        prediction_id=lab,
+                        status=statuses[k],
+                        gt_voxels=ng,
+                        pred_voxels=pred_voxels,
+                        intersection=ni,
+                        dice=dice,
+                        score_protocol="independent_same_id_raw_v2",
+                    )
                 )
+
+            receipt: dict[str, Any] = dict(
+                schema_version=SCHEMA,
+                **self.metadata,
+                shape_nzyx=[len(self.ids), *self.shape],
+                spacing=[float(s) for s in self.spacing],
+                instance_ids=self.ids,
+                statuses=statuses,
+                rows=rows,
+                overlap_voxels=overlap_voxels,
+                has_gt=self.gt is not None,
             )
 
-        receipt: dict[str, Any] = dict(
-            schema_version=SCHEMA,
-            **self.metadata,
-            shape_nzyx=[len(self.ids), *self.shape],
-            spacing=[float(s) for s in self.spacing],
-            instance_ids=self.ids,
-            statuses=statuses,
-            rows=rows,
-            overlap_voxels=overlap_voxels,
-            has_gt=self.gt is not None,
-        )
+        with stage("encode_and_publish_npz"):
+            dest = Path(path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists() and not overwrite:
+                raise FileExistsError(f"Refusing to overwrite {dest}")
+            part = dest.with_name(dest.name + ".part")
+            try:
+                with zipfile.ZipFile(
+                    part,
+                    "w",
+                    compression=zipfile.ZIP_DEFLATED,
+                    compresslevel=6,
+                    allowZip64=True,
+                ) as archive:
+                    with archive.open("segs.npy", "w", force_zip64=True) as stream:
+                        np.lib.format.write_array_header_2_0(
+                            stream,
+                            dict(
+                                descr=np.dtype("uint8").str,
+                                fortran_order=False,
+                                shape=(len(self.ids), *self.shape),
+                            ),
+                        )
+                        self._stream_channels(stream)
+                    write_member(archive, "instance_ids", np.asarray(self.ids, dtype=np.int64))
+                    write_member(archive, "prediction_status", np.asarray(statuses, dtype="U24"))
+                    write_member(archive, "schema_version", np.array(SCHEMA))
+                    write_member(archive, "spacing", self.spacing)
+                    write_member(archive, "provenance_json", np.array(json.dumps(receipt)))
 
-        dest = Path(path)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists() and not overwrite:
-            raise FileExistsError(f"Refusing to overwrite {dest}")
-        part = dest.with_name(dest.name + ".part")
-        try:
-            with zipfile.ZipFile(
-                part,
-                "w",
-                compression=zipfile.ZIP_DEFLATED,
-                compresslevel=6,
-                allowZip64=True,
-            ) as archive:
-                with archive.open("segs.npy", "w", force_zip64=True) as stream:
-                    np.lib.format.write_array_header_2_0(
-                        stream,
-                        dict(
-                            descr=np.dtype("uint8").str,
-                            fortran_order=False,
-                            shape=(len(self.ids), *self.shape),
-                        ),
-                    )
-                    for lab in self.ids:
-                        self.channels[lab].flush()
-                        for plane in self.channels[lab]:
-                            stream.write(np.ascontiguousarray(plane).tobytes())
-                write_member(archive, "instance_ids", np.asarray(self.ids, dtype=np.int64))
-                write_member(archive, "prediction_status", np.asarray(statuses, dtype="U24"))
-                write_member(archive, "schema_version", np.array(SCHEMA))
-                write_member(archive, "spacing", self.spacing)
-                write_member(archive, "provenance_json", np.array(json.dumps(receipt)))
-
-            if self.verify_archive:
-                with zipfile.ZipFile(part) as archive:
-                    bad = archive.testzip()
-                    if bad is not None:
-                        raise ValueError(f"NPZ CRC check failed on member {bad}")
-            os.replace(part, dest)
-            receipt["output_sha256"] = sha256(dest) if hash_output else None
-            self.saved = True
-            return receipt
-        finally:
-            if part.exists():
-                part.unlink()
+                if self.verify_archive:
+                    with zipfile.ZipFile(part) as archive:
+                        bad = archive.testzip()
+                        if bad is not None:
+                            raise ValueError(f"NPZ CRC check failed on member {bad}")
+                os.replace(part, dest)
+                receipt["output_sha256"] = sha256(dest) if hash_output else None
+                self.saved = True
+                return receipt
+            finally:
+                if part.exists():
+                    part.unlink()
 
     def close(self) -> None:
         self.channels.clear()
