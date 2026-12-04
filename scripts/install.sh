@@ -26,8 +26,7 @@ for runtime in sam nn; do
   uv pip install --python "$py" -r "requirements/$req.txt"
   if [[ "$runtime" == sam ]]; then
     src="$envdir/src/MedSAM2"
-    git clone -q https://github.com/Bardli/MedSAM2.git "$src"
-    git -C "$src" checkout -q --detach 333419e40353e55f4e4b191cb6cd3a238bd0b180
+    bash scripts/prepare_sam_source.sh
     SAM2_BUILD_CUDA="$build_cuda" uv pip install --python "$py" --no-build-isolation -e "$src"
   fi
   "$py" - "$1" <<'PY'

@@ -47,8 +47,7 @@ Skip `.venv-sam` or `.venv-nn` only if the user excluded that model family. No `
      uv venv --python 3.11 .venv-sam
      uv pip install --python .venv-sam/bin/python torch torchvision --index-url https://download.pytorch.org/whl/cpu
      uv pip install --python .venv-sam/bin/python -r requirements/sam.txt
-     git clone https://github.com/Bardli/MedSAM2.git .venv-sam/src/MedSAM2
-     git -C .venv-sam/src/MedSAM2 checkout --detach 333419e40353e55f4e4b191cb6cd3a238bd0b180
+     bash scripts/prepare_sam_source.sh
      SAM2_BUILD_CUDA=0 uv pip install --python .venv-sam/bin/python --no-build-isolation -e .venv-sam/src/MedSAM2
      ```
    - **CUDA GPU:**
@@ -56,8 +55,7 @@ Skip `.venv-sam` or `.venv-nn` only if the user excluded that model family. No `
      uv venv --python 3.11 .venv-sam
      uv pip install --python .venv-sam/bin/python torch torchvision
      uv pip install --python .venv-sam/bin/python -r requirements/sam.txt
-     git clone https://github.com/Bardli/MedSAM2.git .venv-sam/src/MedSAM2
-     git -C .venv-sam/src/MedSAM2 checkout --detach 333419e40353e55f4e4b191cb6cd3a238bd0b180
+     bash scripts/prepare_sam_source.sh
      uv pip install --python .venv-sam/bin/python --no-build-isolation -e .venv-sam/src/MedSAM2
      ```
 
