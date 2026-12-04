@@ -54,12 +54,6 @@ python3 run_nninteractive.py --prompt-mode line
 
 Each nnInteractive command above runs **only** its named prompt. CPU/GPU is selected from the model environment and visible hardware; on Slurm, run inside the intended allocation.
 
-| Model | Profiles | Result directories under `runs/cpu/` or `runs/gpu/` |
-|---|---|---|
-| EffMedSAM2 Tiny | [CPU](configs/cpu/tiny.json) / [GPU](configs/gpu/tiny.json) | `EffMedSAM2/` |
-| MedSAM2 | [CPU](configs/cpu/medsam2.json) / [GPU](configs/gpu/medsam2.json) | `MedSAM2/` |
-| nnInteractive | [CPU](configs/cpu/nninteractive.json) / [GPU](configs/gpu/nninteractive.json) | `nnInteractive_box/`, `nnInteractive_point/`, `nnInteractive_scribble/` |
-
 ### Input NPZ structure
 
 Place the original files (or symlinks) directly in `data/inputs/`. Each NPZ contains one CT; no second copy is needed.
