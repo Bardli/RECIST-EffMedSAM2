@@ -21,8 +21,8 @@ For advanced benchmark reproduction only, follow **Part A** sequentially to repr
 Ask the user once **only** for details they have not already specified:
 1. **Input NPZ directory:** Use `data/inputs/` by default. Only ask about another location or recursive discovery for a nonstandard replay.
 2. **Execution device:** `cpu` (default) or `cuda` with explicit `--gpu-index N`.
-3. **Models to run:** any subset or all of `infer_effmedsam2.py`, `infer_medsam2.py`, and `infer_nninteractive.py` (`--prompt-mode box | 3pt_25 | line`).
-4. **Postprocessing:** for `infer_effmedsam2.py`, `--postprocess moving_centroid` (default) or `none`. For Tiny use `--exempt-ids` only with one explicit NPZ file, or `--exempt-manifest` for hash-bound case-local exemptions. See [advanced options](docs/advanced.md); do not reuse numeric IDs across cases.
+3. **Models to run:** any subset or all of `run_effmedsam2.py`, `run_medsam2.py`, and `run_nninteractive.py` (`--prompt-mode box | 3pt_25 | line`).
+4. **Postprocessing:** for `run_effmedsam2.py`, `--postprocess moving_centroid` (default) or `none`. For Tiny use `--exempt-ids` only with one explicit NPZ file, or `--exempt-manifest` for hash-bound case-local exemptions. See [advanced options](docs/advanced.md); do not reuse numeric IDs across cases.
 5. **Rollout gate:** confirm stopping after a **1-case smoke test (`--limit 1`)** for review before running the full cohort (default), unless the user explicitly asks for an unattended full run.
 
 For lymph nodes, follow the [nodal prompt guide](docs/nodal_prompts.md) before the smoke test. For verified short-axis lesions, use `infer_nodal.py tiny|medsam2` with the case- and window-hash-bound manifest in that guide. Use a fresh output directory per case/model/device. Do not infer eligibility from anatomy, reuse a clipping-exemption list, rewrite inputs, or change nnInteractive.
@@ -93,7 +93,7 @@ Inspect at least one input `.npz` (without leaking patient IDs or CT arrays) to 
 ### Step 6: Run 1-Case Smoke Test & Audit Telemetry
 Run one case per selected method with strict `--num-threads 1` and `--plots`:
 ```bash
-.venv-sam/bin/python infer_effmedsam2.py -i "<INPUT_DIR>" -o runs/smoke_eff --device cpu --num-threads 1 --limit 1 --plots
+.venv-sam/bin/python run_effmedsam2.py direct -i "<INPUT_DIR>" -o runs/smoke_eff --device cpu --num-threads 1 --limit 1 --plots
 ```
 Audit both the human-readable table (`runs/smoke_eff/results.csv`) and the full diagnostic JSON receipt (`runs/smoke_eff/metrics/<case_id>.metrics.json`):
 - Leave `--audit-hashes` off during a normal smoke/timing run. Enable it explicitly for file provenance: checkpoint/input hashes are computed before case profiling, the prediction hash afterwards. Optional digests may be null; required manifest identity checks still apply.
@@ -119,9 +119,9 @@ Unless the user explicitly requested an unattended full run in Step 0, share the
 ### Step 7: Full Run, CSV Merge & Final Report
 Run each requested script without `--limit`, then concatenate the per-model `results.csv` files directly into `merged_results.csv` with `merge_csvs.py` (same columns, no pivoting):
 ```bash
-.venv-sam/bin/python infer_effmedsam2.py -i "<INPUT_DIR>" -o runs/EffMedSAM2 --device "<cpu|cuda>" --num-threads 1 --plots
-.venv-sam/bin/python infer_medsam2.py -i "<INPUT_DIR>" -o runs/MedSAM2 --device "<cpu|cuda>" --num-threads 1 --plots
-.venv-nn/bin/python infer_nninteractive.py -i "<INPUT_DIR>" -o runs/nnInteractive_box --prompt-mode box --device "<cpu|cuda>" --num-threads 1 --plots
+.venv-sam/bin/python run_effmedsam2.py direct -i "<INPUT_DIR>" -o runs/EffMedSAM2 --device "<cpu|cuda>" --num-threads 1 --plots
+.venv-sam/bin/python run_medsam2.py direct -i "<INPUT_DIR>" -o runs/MedSAM2 --device "<cpu|cuda>" --num-threads 1 --plots
+.venv-nn/bin/python run_nninteractive.py direct -i "<INPUT_DIR>" -o runs/nnInteractive_box --prompt-mode box --device "<cpu|cuda>" --num-threads 1 --plots
 
 .venv-sam/bin/python merge_csvs.py -i runs/EffMedSAM2 runs/MedSAM2 runs/nnInteractive_box -o runs/merged/merged_results.csv
 ```

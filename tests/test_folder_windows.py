@@ -64,10 +64,9 @@ def test_windowed_does_not_clip_twice():
 
 
 def test_frozen_protocol_cannot_be_changed(tmp_path):
-    import infer_effmedsam2, infer_medsam2
-    for module in (infer_effmedsam2,infer_medsam2):
+    for module in (tiny, med):
         for extra in (["--window-dir",str(tmp_path)],["--require-raw-hu"]):
             with pytest.raises(SystemExit, match="override"):
-                module.main(["--window","bone",*extra])
+                module.main(["direct", "--window","bone",*extra])
     with pytest.raises(SystemExit, match="override"):
-        infer_effmedsam2.main(["--benchmark-cpu-report","--window","lung"])
+        tiny.main(["direct", "--benchmark-cpu-report","--window","lung"])

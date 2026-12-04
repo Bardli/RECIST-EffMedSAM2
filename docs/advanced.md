@@ -1,6 +1,8 @@
 # Advanced inference and cohort replay
 
-For normal inference use [the release quickstart](../README.md). The separate `run_*.py` commands always pass one named SAM window (default `soft_tissue`), ignore automatic twins, and need no numerical window parameters. In contrast, the lower-level `infer_*.py` CLIs **without** `--window` retain historical input detection and twin handling for old commands. Frozen nodal/CPU23 replay never accepts a folder window override. The standalone CLIs still support explicit input/output/device, manifests, `--limit`, `--plots`, and legacy research workflows; use a separate output directory. The native CSV has 25 columns. A frozen Tiny CPU23 replay needs its own manifest; the quickstart is **not** a replacement for that protocol. Cold starts, timings, and previously published results are not interchangeable across device profiles.
+Use the [quickstart](../README.md) for normal inference: the script selects the model environment and CPU/GPU profile. Each model has one Python file. To run with explicit inference settings, use its model environment and put `direct` first (for example, `.venv-sam/bin/python run_effmedsam2.py direct --help`). This bypasses the automatic profile and accepts explicit input, output, device, and model options.
+
+In normal mode the SAM models use one named window per folder (default: `soft_tissue`). In direct mode, omitting `--window` preserves historical input detection and window-twin handling. Frozen nodal/CPU23 replay does not accept a folder window override. Use fresh output directories. The native CSV has 25 columns; frozen CPU23 reporting also requires a manifest. Do not mix timings from different device profiles.
 
 - [Confirmed short-axis routing (Tiny and MedSAM2)](nodal_prompts.md)
 - [Tiny CPU optimization](tiny_cpu_performance.md) and [frozen CPU23 reporting](tiny_cpu_benchmark.md)
@@ -20,7 +22,7 @@ Without either flag the existing behavior is unchanged. No organ class is inferr
 
 For a single input file (IDs `2` and `19` are examples):
 ```bash
-.venv-sam/bin/python infer_effmedsam2.py -i data/inputs/case.npz -o runs/tiny_exempt \
+.venv-sam/bin/python run_effmedsam2.py direct -i data/inputs/case.npz -o runs/tiny_exempt \
   --model-size tiny --postprocess moving_centroid --exempt-ids 2 19
 ```
 

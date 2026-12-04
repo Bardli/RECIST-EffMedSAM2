@@ -5,9 +5,9 @@ CPU Tiny only. Existing commands without these flags, CUDA, MedSAM2 and nnIntera
 
 ~~~bash
 # Same per-scan cold starts as the reference. Use other input options exactly as before.
-python infer_effmedsam2.py -i /path/to/inputs -o runs/tiny-compact --device cpu --tiny-low-memory
+python run_effmedsam2.py direct -i /path/to/inputs -o runs/tiny-compact --device cpu --tiny-low-memory
 # Batch throughput: load the model on the first scan; reuse weights on later scans in THIS process.
-python infer_effmedsam2.py -i /path/to/inputs -o runs/tiny-warm --device cpu --tiny-low-memory --keep-model-loaded
+python run_effmedsam2.py direct -i /path/to/inputs -o runs/tiny-warm --device cpu --tiny-low-memory --keep-model-loaded
 # Confirmed nodal short-axis input: same manifest and 1.25 geometry, with a separate new output directory.
 python infer_nodal.py tiny -i /path/to/case.npz -o runs/nodal-compact --nodal-manifest /path/to/case.json --tiny-low-memory
 ~~~

@@ -8,7 +8,7 @@ For installation, input NPZ format, and step-by-step inference instructions, see
 
 Every case run wraps all phases inside `CaseProfiler` (`utils/monitor.py`), aligned with [`medfm-flare/FLARE-Efficiency`](https://github.com/medfm-flare/FLARE-Efficiency) sampling (`0.1 s` default interval) and trapezoidal AUC integration, scoped strictly to the active process tree and mapped to the true physical GPU index.
 
-When postprocessing (such as `moving_centroid` in `infer_effmedsam2.py`) is enabled, postprocessing executes before final NPZ saving and only the final prediction NPZ and final metrics are saved (no intermediate raw-vs-postprocessed NPZ files or `post_*` CSV columns). RECIST slice discovery and prompt geometry extraction run inside `image_preprocessing_time_s`, so `model_inference_time_s` captures pure model inference cleanly.
+When postprocessing (such as `moving_centroid` in `run_effmedsam2.py`) is enabled, postprocessing executes before final NPZ saving and only the final prediction NPZ and final metrics are saved (no intermediate raw-vs-postprocessed NPZ files or `post_*` CSV columns). RECIST slice discovery and prompt geometry extraction run inside `image_preprocessing_time_s`, so `model_inference_time_s` captures pure model inference cleanly.
 
 ### Model-run measurements (appended columns)
 

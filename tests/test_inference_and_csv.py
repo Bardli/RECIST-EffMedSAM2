@@ -33,20 +33,14 @@ DIAGNOSTIC_ONLY_COLUMNS = {
 def test_standalone_scripts_help_without_pythonpath():
     repo_root = Path(__file__).resolve().parents[1]
     clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    for script in (
-        "infer_effmedsam2.py",
-        "infer_medsam2.py",
-        "infer_nninteractive.py",
-        "merge_csvs.py",
-    ):
-        res = subprocess.run(
-            [sys.executable, str(repo_root / script), "--help"],
-            env=clean_env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert res.returncode == 0, f"{script} --help failed: {res.stderr}"
+    jobs = [[str(repo_root / "merge_csvs.py"), "--help"]]
+    for model in ("effmedsam2", "medsam2", "nninteractive"):
+        script = str(repo_root / f"run_{model}.py")
+        # Both help pages must work before loading either model environment.
+        jobs.extend([["-S", script, "--help"], ["-S", script, "direct", "--help"]])
+    for args in jobs:
+        res = subprocess.run([sys.executable, *args], env=clean_env, capture_output=True, text=True)
+        assert res.returncode == 0, f"{args} failed: {res.stderr}"
 
     syntax = subprocess.run(
         ["bash", "-n", str(repo_root / "scripts" / "download_weights.sh")],

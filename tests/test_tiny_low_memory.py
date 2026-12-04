@@ -82,8 +82,8 @@ def test_feature_cache_absolute_z_and_cleanup():
 
 
 def test_reject_non_tiny_or_gpu_or_implicit_warm():
-    from infer_effmedsam2 import main
+    from run_effmedsam2 import main
     for args in (['--tiny-low-memory','--model-size','small'], ['--tiny-low-memory','--device','cuda'],
                  ['--keep-model-loaded']):
         with pytest.raises(SystemExit):
-            main(args)
+            main(["direct", *args])

@@ -10,9 +10,9 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     model = parser.parse_args(argv[:1]).model
     if model == "tiny":
-        from infer_effmedsam2 import main as run
+        from run_effmedsam2 import main as run
     else:
-        from infer_medsam2 import main as run
+        from run_medsam2 import main as run
     return run(argv[1:], nodal=True)
 
 

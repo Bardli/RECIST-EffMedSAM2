@@ -49,12 +49,12 @@ def test_exemption_preserves_entire_raw_channel_and_scores_both_ids(tmp_path):
 
 
 def test_manifest_resolves_per_physical_input_and_fails_closed(tmp_path, parse_cli):
-    import infer_effmedsam2 as tiny
+    import run_effmedsam2 as tiny
     from utils.exemptions import load_policy
     manifest = tmp_path / 'policy.json'
     a, b = '1' * 64, '2' * 64
     manifest.write_text(json.dumps({'schema': 'recist-exempt-v1', 'inputs': {a: [19], b: []}}))
-    args = parse_cli(tiny, ['-i', str(tmp_path), '--exempt-manifest', str(manifest)])
+    args = parse_cli(tiny, ['direct', '-i', str(tmp_path), '--exempt-manifest', str(manifest)])
     policy = load_policy(args)
     assert policy.ids_for(a, {2, 19}) == {19}
     assert policy.ids_for(b, {2, 19}) == set()
@@ -65,19 +65,19 @@ def test_manifest_resolves_per_physical_input_and_fails_closed(tmp_path, parse_c
 
 
 def test_direct_ids_are_single_file_only_and_cannot_disable_all_postprocessing(tmp_path, parse_cli):
-    import infer_effmedsam2 as tiny
+    import run_effmedsam2 as tiny
     from utils.exemptions import load_policy
     f = tmp_path / 'case.npz'
     f.touch()
-    assert load_policy(parse_cli(tiny, [])) is None
-    single = ['-i', str(f), '--exempt-ids', '2', '19']
+    assert load_policy(parse_cli(tiny, ['direct'])) is None
+    single = ['direct', '-i', str(f), '--exempt-ids', '2', '19']
     assert load_policy(parse_cli(tiny, single)).ids_for('any', {2, 19, 80}) == {2, 19}
     with pytest.raises(ValueError, match='unprompted'):
         load_policy(parse_cli(tiny, single)).ids_for('any', {1, 2})
-    for argv, error in [(['-i', str(tmp_path), '--exempt-ids', '1'], 'one explicit input'),
+    for argv, error in [(['direct', '-i', str(tmp_path), '--exempt-ids', '1'], 'one explicit input'),
                         (single + ['--postprocess', 'none'], 'moving_centroid'),
-                        (['-i', str(f), '--exempt-ids', '1', '1'], 'Duplicate'),
-                        (['-i', str(f), '--exempt-ids', '0'], 'positive')]:
+                        (['direct', '-i', str(f), '--exempt-ids', '1', '1'], 'Duplicate'),
+                        (['direct', '-i', str(f), '--exempt-ids', '0'], 'positive')]:
         with pytest.raises(ValueError, match=error):
             load_policy(parse_cli(tiny, argv))
 
@@ -90,12 +90,12 @@ def test_direct_ids_are_single_file_only_and_cannot_disable_all_postprocessing(t
     '{"%s": [], "%s": [1]}' % ('a' * 64, 'a' * 64),
 ])
 def test_bad_manifest_is_rejected(tmp_path, inputs, parse_cli):
-    import infer_effmedsam2 as tiny
+    import run_effmedsam2 as tiny
     from utils.exemptions import load_policy
     f = tmp_path / 'policy.json'
     f.write_text('{"schema":"recist-exempt-v1","inputs":' + inputs + '}')
     with pytest.raises(ValueError):
-        load_policy(parse_cli(tiny, ['--exempt-manifest', str(f)]))
+        load_policy(parse_cli(tiny, ['direct', '--exempt-manifest', str(f)]))
 
 
 @pytest.fixture
@@ -104,7 +104,7 @@ def tiny_cli(tmp_path, monkeypatch):
     import sys
     from types import ModuleType
     torch = pytest.importorskip("torch")
-    import infer_effmedsam2 as cli
+    import run_effmedsam2 as cli
 
     class Predictor:
         def init_state(self, image, height, width):
@@ -156,7 +156,7 @@ def test_tiny_entrypoint_keeps_csv_and_npz_with_a_hash_bound_manifest(tmp_path, 
     h = hashlib.sha256(src.read_bytes()).hexdigest()
     manifest.write_text(json.dumps({"schema": "recist-exempt-v1", "inputs": {h: [19]}}))
     out = tmp_path / "run"
-    monkeypatch.setattr(sys, "argv", ["infer_effmedsam2.py", "-i", str(src), "-o", str(out),
+    monkeypatch.setattr(sys, "argv", ["run_effmedsam2.py", "direct", "-i", str(src), "-o", str(out),
                         "--checkpoint", str(ckpt), "--cfg", str(cfg), "--exempt-manifest", str(manifest)])
     assert cli.main() == 0
     record = json.loads((out / "metrics/sample.metrics.json").read_text())
@@ -219,7 +219,7 @@ def test_file_hashes_are_optional_and_outside_case_profiler(tmp_path, monkeypatc
         argv = ["-i",str(src),"-o",str(out),"--cfg",str(cfg),"--checkpoint",str(ckpt),*extra]
         if audit:
             argv.append("--audit-hashes")
-        assert cli.main(argv,nodal=route == "nodal") == 0
+        assert (cli.main(argv, nodal=True) if route == "nodal" else cli.main(["direct", *argv])) == 0
         pred = out / "predictions" / src.name
         need_input = audit or route in ("bound_manifest", "nodal")
         assert sorted(calls) == sorted(([src] if need_input else []) + ([ckpt,pred] if audit else []))

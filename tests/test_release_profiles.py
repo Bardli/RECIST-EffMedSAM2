@@ -7,9 +7,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import infer_effmedsam2 as tiny_cli
-import infer_medsam2 as med_cli
-import infer_nninteractive as nn_cli
 from utils import release_profile as run
 import run_effmedsam2 as tiny
 import run_medsam2 as med
@@ -67,8 +64,10 @@ def test_all_profiles_parsed_by_real_clis(installed, monkeypatch, hardware, pars
     assert seen == [".venv-sam", ".venv-sam", ".venv-nn"]
     assert [j.output.name for j in jobs] == ["EffMedSAM2", "MedSAM2", "nnInteractive_box",
                                              "nnInteractive_point", "nnInteractive_scribble"]
-    configs = [parse_cli(cli, job.command[2:])
-               for job, cli in zip(jobs, [tiny_cli, med_cli, nn_cli, nn_cli, nn_cli])]
+    models = [tiny, med, nn, nn, nn]
+    for job, model in zip(jobs, models):
+        assert job.command[1:3] == [Path(model.__file__).name, "direct"]
+    configs = [parse_cli(model, job.command[2:]) for job, model in zip(jobs, models)]
     for job, cfg in zip(jobs, configs):
         assert cfg.input_dir == installed / "data/inputs" and cfg.output_dir == job.output
         assert cfg.output_dir.parent == installed / "runs" / hardware
@@ -103,13 +102,13 @@ def test_failed_case_stops_followup(installed, monkeypatch):
         return SimpleNamespace(returncode=1)
     monkeypatch.setattr(subprocess, "run", fail)
     args = SimpleNamespace(input_dir=None, output_root=None)
-    assert run.execute(nn.PROFILE, args, root=installed) == 1 and called == ["infer_nninteractive.py"]
+    assert run.execute(nn.PROFILE, args, root=installed) == 1 and called == ["run_nninteractive.py"]
 
 
 def test_reject_small_keep_old_tiny_call(parse_cli):
-    assert parse_cli(tiny_cli, ["--model-size", "tiny"]).model_size == "tiny"
+    assert parse_cli(tiny, ["direct", "--model-size", "tiny"]).model_size == "tiny"
     with pytest.raises(SystemExit):
-        parse_cli(tiny_cli, ["--model-size", "small"])
+        parse_cli(tiny, ["direct", "--model-size", "small"])
 
 
 def test_nn_release_native_only():
@@ -125,7 +124,7 @@ def test_nn_release_native_only():
 
 
 def test_cfg_cannot_relabel_another_architecture(tmp_path, monkeypatch):
-    import infer_effmedsam2 as eff
+    import run_effmedsam2 as eff
     cfg = tmp_path / eff.DEFAULT_CFG
     cfg.parent.mkdir()
     cfg.write_text("arch: tiny")
@@ -155,7 +154,7 @@ def test_nn_cli_selects_only_one_profile(installed, monkeypatch, hardware, mode,
             untouched.append(path)
     calls = []
     def child(cmd, cwd):
-        opts = parse_cli(nn_cli, cmd[2:])
+        opts = parse_cli(nn, cmd[2:])
         assert cwd == installed and opts.input_dir == installed / "data/inputs"
         assert opts.device == ("cuda" if hardware == "gpu" else "cpu")
         assert opts.prompt_mode == mode and opts.native_ct_only and opts.interaction == "batch"

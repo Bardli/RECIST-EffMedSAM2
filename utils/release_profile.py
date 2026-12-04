@@ -79,7 +79,7 @@ def plan(root: Path, profile: Profile, *, input_path=None, output_root=None, win
                              "Use a fresh --output-root or archive the existing result first.")
         if any(j.output == output for j in jobs):
             raise ValueError(f"Repeated output path: {output}")
-        jobs.append(Job([str(python), profile.script, "-i", str(folder), "-o", str(output),
+        jobs.append(Job([str(python), profile.script, "direct", "-i", str(folder), "-o", str(output),
                          "--device", cfg["device"], "--num-threads", str(cfg["num_threads"]),
                          *method["args"], *(["--window", window] if window else [])], output, path))
     return jobs

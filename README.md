@@ -54,6 +54,8 @@ python3 run_nninteractive.py --prompt-mode line
 
 To change the defaults without adding command-line flags, edit the settings at the start of the corresponding runner’s `main()`: input and output paths, plus the SAM window or nnInteractive prompt mode. Explicit command-line flags take precedence.
 
+These three scripts contain the inference code as well as the launcher. For explicit inference settings, see [direct mode](docs/advanced.md).
+
 Each nnInteractive command above runs **only** its named prompt. CPU/GPU is selected from the model environment and visible hardware; on Slurm, run inside the intended allocation.
 
 ### Input NPZ structure

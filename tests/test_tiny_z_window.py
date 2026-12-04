@@ -96,7 +96,7 @@ def test_native_cpu_cli_slab_and_warm_csv(tmp_path):
     outputs = []
     for run, flags in [("reference",[]),("candidate",["--tiny-low-memory","--keep-model-loaded"])]:
         out = tmp_path/run
-        subprocess.run([sys.executable,str(root/"infer_effmedsam2.py"),"-i",str(inputs),"-o",str(out),
+        subprocess.run([sys.executable,str(root/"run_effmedsam2.py"),"direct","-i",str(inputs),"-o",str(out),
                         "--device","cpu","--num-threads","1","--require-raw-hu","--sample-interval","0.1",
                         "--checkpoint",os.environ["TINY_TEST_CHECKPOINT"],*flags],cwd=root,check=True)
         outputs.append(out)
