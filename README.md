@@ -25,22 +25,11 @@ The three [checkpoint digests](configs/weights.sha256), downloads and default lo
 
 ```text
 RECIST-EffMedSAM2/
-├── run_effmedsam2.py             # EffMedSAM2 Tiny
-├── run_medsam2.py                # MedSAM2
-├── run_nninteractive.py          # nnInteractive
-├── configs/{cpu,gpu}/            # three model profiles per device
-├── assets/                       # created by download_weights.sh
-│   ├── RECIST-EffTiny-m8/
-│   ├── MedSAM2-RECIST/
-│   └── nninteractive_hf_models/
 ├── data/
-│   ├── inputs/                   # one case.npz per CT; one window per folder
-│   └── window_twins/             # optional historical SAM companions; advanced replay only
-└── runs/{cpu,gpu}/
-    └── <method>/                 # one directory per method below
-        ├── predictions/<case>.npz
-        ├── metrics/<case>.metrics.json
-        └── results.csv
+│   ├── inputs/           # default --input-dir (*.npz)
+│   └── window_twins/     # optional pre-windowed twins for EffMedSAM2 / MedSAM2
+├── assets/               # checkpoints
+└── runs/                 # per-model predictions, metrics JSONs, plots, and results.csv
 ```
 
 ### Input NPZ structure
