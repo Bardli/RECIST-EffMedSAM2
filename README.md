@@ -63,9 +63,9 @@ Place the original files (or symlinks) directly in `data/inputs/`. Each NPZ cont
 | `imgs` | `(Z,Y,X)` | **nnInteractive:** use raw (unwindowed) CT in Hounsfield units (HU), not a windowed image. **EffMedSAM2 Tiny / MedSAM2:** use a windowed image. If `imgs` is raw HU, the runner applies its built-in window (`soft_tissue` by default; select `lung` or `bone` with `--window`). If `imgs` is already windowed, pass `--window windowed` to avoid applying a second window. |
 | `recist` | `(Z,Y,X)`, integer | 0 is background. Each positive lesion ID marks its own axial RECIST prompt on one slice. |
 | `spacing` | `(3,)`, float | Voxel spacing `[sx, sy, sz]` in mm; this is not array-axis order. |
-| `gts` | `(Z,Y,X)`, integer, optional | Ground truth for scoring. Use the same lesion IDs as the prompts. |
-| `intensity_encoding`, `hu_slope`, `hu_intercept` | scalars, optional as a group | `nifti_stored_scaled_v1`: HU = stored value × slope + intercept. For this encoding, supply all three fields together. |
-| `origin`, `direction` | geometry, optional | Preserve original spatial metadata and the original EAY Final filename. Do not add artificial tags to an untagged Final file. |
+| `gts` | `(Z,Y,X)`, integer, **Optional** | Ground truth for scoring. Use the same lesion IDs as the prompts. |
+| `intensity_encoding`, `hu_slope`, `hu_intercept` | scalars, **Optional as a group** | `nifti_stored_scaled_v1`: HU = stored value × slope + intercept. For this encoding, supply all three fields together. |
+| `origin`, `direction` | geometry, **Optional** | Preserve original spatial metadata and the original EAY Final filename. Do not add artificial tags to an untagged Final file. |
 
 ### SAM window presets
 
