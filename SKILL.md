@@ -9,7 +9,7 @@ description: >-
 
 # Reproducing RECIST-EffMedSAM2 Experiments
 
-For a normal release run, follow the [three-step README](README.md): keep the original CT NPZs in `data/inputs/`, download weights, then run `python3 run_effmedsam2.py`, `python3 run_medsam2.py` or `python3 run_nninteractive.py`. For SAM select one named window per folder (default `soft_tissue`, or `lung`, `bone`, `windowed`); do not ask for numeric WW/WL. nnInteractive uses native HU. Device and output paths are automatic. The [CPU](configs/cpu/) and [GPU](configs/gpu/) profiles describe the three families. Do not substitute the quickstart for a manifest-bound paper replay.
+For a normal release run, follow the [three-step README](README.md): keep the original CT NPZs in `data/inputs/`, download weights, then run `python3 run_effmedsam2.py`, `python3 run_medsam2.py` or `python3 run_nninteractive.py --prompt-mode box` (use `3pt_25` for three points or `line` for the scribble). Read the default input folder without asking for an input path or duplicate CT. For SAM select one named window per folder (default `soft_tissue`, or `lung`, `bone`, `windowed`); do not ask for numeric WW/WL. nnInteractive uses native HU. Device and output paths are automatic. The [CPU](configs/cpu/) and [GPU](configs/gpu/) profiles describe the three families. Do not substitute the quickstart for a manifest-bound paper replay.
 
 For advanced benchmark reproduction only, follow **Part A** sequentially to reproduce experiments from a clean clone, while enforcing every invariant in **Part B**.
 
@@ -19,7 +19,7 @@ For advanced benchmark reproduction only, follow **Part A** sequentially to repr
 
 ### Step 0: Confirm Inputs Once
 Ask the user once **only** for details they have not already specified:
-1. **Input NPZ directory:** (default `data/inputs/`; optional pre-windowed SAM twins in `data/window_twins/` or `--window-dir`). Ask whether subdirectories should be scanned (`--recursive`).
+1. **Input NPZ directory:** Use `data/inputs/` by default. Only ask about another location or recursive discovery for a nonstandard replay.
 2. **Execution device:** `cpu` (default) or `cuda` with explicit `--gpu-index N`.
 3. **Models to run:** any subset or all of `infer_effmedsam2.py`, `infer_medsam2.py`, and `infer_nninteractive.py` (`--prompt-mode box | 3pt_25 | line`).
 4. **Postprocessing:** for `infer_effmedsam2.py`, `--postprocess moving_centroid` (default) or `none`. For Tiny use `--exempt-ids` only with one explicit NPZ file, or `--exempt-manifest` for hash-bound case-local exemptions. See [advanced options](docs/advanced.md); do not reuse numeric IDs across cases.
@@ -89,7 +89,7 @@ Inspect at least one input `.npz` (without leaking patient IDs or CT arrays) to 
 - Expected arrays: `imgs` `(Z, Y, X)`, `recist` integer `(Z, Y, X)`, `spacing` `(3,)` `[sx, sy, sz]` in mm, and optional `gts` (or `gts_hidden`).
 - Both dataset channels are supported in `utils/ct_inputs.py`:
   - **HU channel:** `intensity_encoding="nifti_stored_scaled_v1"` with `hu_slope`/`hu_intercept` (decoded to `float64` HU by `raw_hu()`/`nninteractive_image()`, and continuously windowed to `float32 [0.0, 1.0]` L40/W400 by `abdomen_image()` without `uint8` truncation), or unencoded raw `imgs` passed through by `nninteractive_image(..., require_raw=False)`.
-  - **Normalized / pre-windowed channel (`float32` or legacy `uint8`):** `float32` in `[0.0, 1.0]` or `[0.0, 255.0]` (kept at full `float32` precision through bilinear `cv2.resize`), or legacy `uint8` in `[0, 255]`, accepted by `abdomen_image(..., require_raw=False)` or supplied alongside HU inputs via `data/window_twins/` / `--window-dir`.
+  - **Normalized / pre-windowed channel (`float32` or legacy `uint8`):** `float32` in `[0.0, 1.0]` or `[0.0, 255.0]` (kept at full `float32` precision through bilinear `cv2.resize`), or legacy `uint8` in `[0, 255]`, accepted by `abdomen_image(..., require_raw=False)`; use `--window windowed` on the public SAM runner with these inputs in `data/inputs/`.
 - Pass `--require-raw-hu` only when strictly enforcing `nifti_stored_scaled_v1` HU decoding and rejecting pre-windowed inputs.
 
 ### Step 6: Run 1-Case Smoke Test & Audit Telemetry

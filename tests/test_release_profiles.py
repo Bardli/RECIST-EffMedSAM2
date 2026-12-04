@@ -136,3 +136,36 @@ def test_cfg_cannot_relabel_another_architecture(tmp_path, monkeypatch):
         eff.resolve_cfg(str(other))
     other.write_bytes(cfg.read_bytes())
     assert eff.resolve_cfg(str(other)) == eff.resolve_cfg(None)
+
+
+@pytest.mark.parametrize("hardware", ["cpu", "gpu"])
+@pytest.mark.parametrize("mode,output", [("box", "nnInteractive_box"),
+                                        ("3pt_25", "nnInteractive_point"),
+                                        ("line", "nnInteractive_scribble")])
+def test_nn_cli_selects_only_one_profile(installed, monkeypatch, hardware, mode, output):
+    monkeypatch.setattr(run, "detect", lambda _: hardware)
+    # Pretend both unrelated prompts have already completed.
+    untouched = []
+    for sibling in ["nnInteractive_box", "nnInteractive_point", "nnInteractive_scribble"]:
+        if sibling != output:
+            path = installed / "runs" / hardware / sibling / "results.csv"
+            path.parent.mkdir(parents=True)
+            path.write_text("previous")
+            untouched.append(path)
+    calls = []
+    def child(cmd, cwd):
+        opts = nn_parser().parse_args(cmd[2:])
+        assert cwd == installed and opts.input_dir == installed / "data/inputs"
+        assert opts.device == ("cuda" if hardware == "gpu" else "cpu")
+        assert opts.prompt_mode == mode and opts.native_ct_only and opts.interaction == "batch"
+        assert opts.output_dir == installed / "runs" / hardware / output
+        opts.output_dir.mkdir(parents=True)
+        (opts.output_dir / "results.csv").write_text("new")
+        calls.append(mode)
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(subprocess, "run", child)
+    monkeypatch.setattr(nn, "execute", lambda p,a: run.execute(p, a, root=installed))
+    assert nn.main(["--prompt-mode", mode]) == 0
+    # Repeating the same command must not re-run or overwrite that prompt.
+    assert nn.main(["--prompt-mode", mode]) == 1
+    assert calls == [mode] and all(p.read_text() == "previous" for p in untouched)

@@ -1,6 +1,6 @@
 # RECIST-EffMedSAM2
 
-Segment 3D CT lesions from 2D RECIST prompts with **EffMedSAM2 Tiny, MedSAM2 and nnInteractive**. Run each model with its own Python command. The nnInteractive command runs its three prompt modes.
+Segment 3D CT lesions from 2D RECIST prompts with **EffMedSAM2 Tiny, MedSAM2 and nnInteractive**. Run each model with its own Python command. For nnInteractive, choose a RECIST prompt mode.
 
 ## 1. Install
 
@@ -26,15 +26,43 @@ The three [checkpoint digests](configs/weights.sha256), downloads and default lo
 ```text
 RECIST-EffMedSAM2/
 ├── data/
-│   ├── inputs/           # default --input-dir (*.npz)
-│   └── window_twins/     # optional pre-windowed twins for EffMedSAM2 / MedSAM2
+│   └── inputs/           # place one case .npz per CT here
 ├── assets/               # checkpoints
 └── runs/                 # per-model predictions, metrics JSONs, plots, and results.csv
 ```
 
+## 3. Run models
+
+From the repository root, run the lines you need. All five read `data/inputs/` by default. For a comparison across all five, put native HU CTs there. The two SAM models use **one window per batch** (default: `soft_tissue`). If your SAM inputs are already windowed, use `--window windowed` instead. nnInteractive always needs native HU.
+
+```bash
+# EffMedSAM2 Tiny — soft-tissue window (the default)
+python3 run_effmedsam2.py --window soft_tissue
+
+# MedSAM2 — use the same window for a like-for-like comparison
+python3 run_medsam2.py --window soft_tissue
+
+# nnInteractive — RECIST bounding box
+python3 run_nninteractive.py --prompt-mode box
+
+# nnInteractive — three points supplied together in one interaction
+python3 run_nninteractive.py --prompt-mode 3pt_25
+
+# nnInteractive — RECIST line as a scribble
+python3 run_nninteractive.py --prompt-mode line
+```
+
+Each nnInteractive command above runs **only** its named prompt. CPU/GPU is selected from the model environment and visible hardware; on Slurm, run inside the intended allocation.
+
+| Model | Profiles | Result directories under `runs/cpu/` or `runs/gpu/` |
+|---|---|---|
+| EffMedSAM2 Tiny | [CPU](configs/cpu/tiny.json) / [GPU](configs/gpu/tiny.json) | `EffMedSAM2/` |
+| MedSAM2 | [CPU](configs/cpu/medsam2.json) / [GPU](configs/gpu/medsam2.json) | `MedSAM2/` |
+| nnInteractive | [CPU](configs/cpu/nninteractive.json) / [GPU](configs/gpu/nninteractive.json) | `nnInteractive_box/`, `nnInteractive_point/`, `nnInteractive_scribble/` |
+
 ### Input NPZ structure
 
-Put the original files (or symlinks) directly in `data/inputs/`, or use `-i /path/to/folder`. You do **not** need to repack a scan or duplicate its CT for the two SAM models.
+Place the original files (or symlinks) directly in `data/inputs/`. Each NPZ contains one CT; no second copy is needed.
 
 | Key | Shape / type | Meaning |
 |---|---|---|
@@ -47,7 +75,7 @@ Put the original files (or symlinks) directly in `data/inputs/`, or use `-i /pat
 
 ### SAM window presets
 
-The [Python dictionary](utils/windows.py) contains the three presets. **Select by name only; do not enter width or level.** One selection applies to every case in this run. No filename, histogram, or companion file can change that selection.
+The [Python dictionary](utils/windows.py) contains the three presets. **Select by name only; do not enter width or level.** One selection applies to every case in this run. The runner does not infer a window from the filename or HU range.
 
 | `--window` | Width (HU) | Level (HU) | Use |
 |---|---:|---:|---|
@@ -56,24 +84,9 @@ The [Python dictionary](utils/windows.py) contains the three presets. **Select b
 | `bone` | 1800 | 400 | Bone |
 | `windowed` | — | — | Already windowed: normalize only; do not apply another HU window |
 
-If a dataset contains several windows, run each folder separately; use `--output-root` to keep its results separate. Untagged EAY Final HU retains its original byte quantization for a selected preset; tagged HU uses continuous normalization. For `windowed` use `uint8` or a finite float image already in `[0,1]` or `[0,255]`. A tagged HU CT is not a pre-windowed image.
+For mixed sites, run one same-window batch at a time. Untagged EAY Final HU retains its original byte quantization for a selected preset; tagged HU uses continuous normalization. For `windowed` use `uint8` or a finite float image already in `[0,1]` or `[0,255]`. A tagged HU CT is not a pre-windowed image.
 
-## 3. Run the model you want
-
-| Model | Command (from the repository root) | Profiles | Output under `runs/cpu/` or `runs/gpu/` |
-|---|---|---|---|
-| EffMedSAM2 Tiny | `python3 run_effmedsam2.py` | [CPU](configs/cpu/tiny.json) / [GPU](configs/gpu/tiny.json) | `EffMedSAM2/` |
-| MedSAM2 | `python3 run_medsam2.py` | [CPU](configs/cpu/medsam2.json) / [GPU](configs/gpu/medsam2.json) | `MedSAM2/` |
-| nnInteractive | `python3 run_nninteractive.py` | [CPU](configs/cpu/nninteractive.json) / [GPU](configs/gpu/nninteractive.json) | `nnInteractive_box/`, `nnInteractive_point/`, `nnInteractive_scribble/` |
-
-For example, run Tiny on a folder of native lung CTs, or MedSAM2 on a folder that is **already windowed**:
-
-```bash
-python3 run_effmedsam2.py -i /path/to/lung --window lung --output-root runs_lung
-python3 run_medsam2.py -i /path/to/windowed --window windowed --output-root runs_windowed
-```
-
-**nnInteractive takes native HU only** (tagged HU, or an original supported EAY Final HU file). It has no `--window` option. Its box, three-point and scribble results are written separately. CPU/GPU selection uses the selected model environment's PyTorch and visible GPU, not the system Python. A missing environment is an error. On Slurm, run inside the intended allocation.
+### Outputs
 
 Each table retains the native 25 columns. In each prediction NPZ, `segs` has shape `(K,Z,Y,X)`: independent binary channels can overlap. Channel `k` belongs to `instance_ids[k]`, not necessarily label `k+1`. The file also contains `prediction_status`, `spacing`, `schema_version` and `provenance_json`. Previously written outputs are never overwritten by the model runners. Use a fresh `--output-root` for another window or repeat run.
 

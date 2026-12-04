@@ -9,6 +9,8 @@ PROFILE = Profile("nninteractive", ".venv-nn", "infer_nninteractive.py", "nninte
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     add_io_options(parser)
+    parser.add_argument("--prompt-mode", choices=("box", "3pt_25", "line"),
+                        help="Run only this RECIST prompt (default: all three modes).")
     return execute(PROFILE, parser.parse_args(argv))
 
 

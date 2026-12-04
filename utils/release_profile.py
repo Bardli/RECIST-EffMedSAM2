@@ -44,7 +44,8 @@ class Job:
     profile: Path
 
 
-def plan(root: Path, profile: Profile, *, input_path=None, output_root=None, window=None) -> list[Job]:
+def plan(root: Path, profile: Profile, *, input_path=None, output_root=None, window=None,
+         prompt_mode: str | None = None) -> list[Job]:
     python = root / profile.env / "bin/python"
     hardware = detect(python)
     path = Path("configs") / hardware / f"{profile.name}.json"
@@ -60,8 +61,16 @@ def plan(root: Path, profile: Profile, *, input_path=None, output_root=None, win
     required = [root / "assets" / w for w in weights if w.startswith(profile.weight_prefix)]
     if not required or any(not p.is_file() for p in required):
         raise ValueError(f"Missing weights for {profile.name}. Run: bash scripts/download_weights.sh")
+    methods = cfg["runs"]
+    if prompt_mode is not None:
+        # Filter the actual device profile before checking destination directories.
+        # A completed sibling mode must not block this one.
+        methods = [m for m in methods
+                   if ("--prompt-mode", prompt_mode) in zip(m["args"], m["args"][1:])]
+        if len(methods) != 1:
+            raise ValueError(f"Expected exactly one {prompt_mode!r} prompt in {path}")
     jobs = []
-    for method in cfg["runs"]:
+    for method in methods:
         dest = Path(method["output_dir"])
         output = (root / dest if output_root is None else
                   Path(output_root).resolve() / dest.relative_to("runs"))
@@ -91,7 +100,8 @@ def execute(profile: Profile, args, *, root=ROOT) -> int:
             except BlockingIOError:
                 raise ValueError(f"Another {profile.name} run is already using {out}.") from None
             window = getattr(args, "window", None)
-            jobs = plan(root, profile, input_path=args.input_dir, output_root=args.output_root, window=window)
+            jobs = plan(root, profile, input_path=args.input_dir, output_root=args.output_root,
+                        window=window, prompt_mode=getattr(args, "prompt_mode", None))
             print("Folder window: " + (window or "none (native HU)"), flush=True)
             for job in jobs:
                 print(f"{job.profile} → {job.output}/results.csv", flush=True)
