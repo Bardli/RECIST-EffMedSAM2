@@ -1,6 +1,6 @@
 # Advanced inference and cohort replay
 
-For normal inference use [the release quickstart](../README.md). The standalone CLIs still support explicit input/output/device, manifests, `--limit`, `--plots`, and legacy research workflows; use a separate output directory. The native CSV has 25 columns. A frozen Tiny CPU23 replay needs its own manifest; the quickstart is **not** a replacement for that protocol. Cold starts, timings, and previously published results are not interchangeable across device profiles.
+For normal inference use [the release quickstart](../README.md). The separate `run_*.py` commands always pass one named SAM window (default `soft_tissue`), ignore automatic twins, and need no numerical window parameters. In contrast, the lower-level `infer_*.py` CLIs **without** `--window` retain historical input detection and twin handling for old commands. Frozen nodal/CPU23 replay never accepts a folder window override. The standalone CLIs still support explicit input/output/device, manifests, `--limit`, `--plots`, and legacy research workflows; use a separate output directory. The native CSV has 25 columns. A frozen Tiny CPU23 replay needs its own manifest; the quickstart is **not** a replacement for that protocol. Cold starts, timings, and previously published results are not interchangeable across device profiles.
 
 - [Confirmed short-axis routing (Tiny and MedSAM2)](nodal_prompts.md)
 - [Tiny CPU optimization](tiny_cpu_performance.md) and [frozen CPU23 reporting](tiny_cpu_benchmark.md)

@@ -44,6 +44,8 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
     ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     ap.add_argument("--gpu-index", type=int, default=None, help="Physical GPU index when --device cuda")
     ap.add_argument("--num-threads", type=int, default=1, help="Threads per run (default: 1)")
+    from utils.windows import add_window_argument
+    add_window_argument(ap, default=None)  # No flag on legacy CLIs preserves historical replay.
     ap.add_argument("--window-dir", type=Path, default=None, help="Optional pre-windowed/normalized twin dir")
     ap.add_argument("--shift", type=int, default=0, help="Box padding in pixels")
     ap.add_argument("--gt-key", choices=("auto", "gts", "gts_hidden"), default="auto")
@@ -66,6 +68,8 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
 
 def main(argv=None, *, nodal: bool = False) -> int:
     args = build_parser(nodal=nodal).parse_args(argv)
+    if args.window and (args.window_dir or args.require_raw_hu or nodal or getattr(args, "benchmark_cpu_report", False)):
+        raise SystemExit("--window cannot override an explicit twin, strict raw-HU or frozen protocol.")
     if args.num_threads < 1:
         raise SystemExit("--num-threads must be >= 1")
 
@@ -80,6 +84,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
     from utils.csv_io import write_model_csv
     from utils.eay_window import EayHU, primary_sam_ct
+    from utils.folder_ct import FolderHU, folder_sam_ct
     from utils.ct_inputs import (
         abdomen_image,
         auto_window_dir,
@@ -113,7 +118,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
             f"Checkpoint not found: {ckpt_path}. Run scripts/download_weights.sh or pass --checkpoint."
         )
     cfg_arg = resolve_cfg(args.cfg)
-    window_dir = auto_window_dir(args.input_dir, args.window_dir)
+    window_dir = None if args.window else auto_window_dir(args.input_dir, args.window_dir)
     cases = discover_cases(args.input_dir, limit=args.limit, recursive=args.recursive)
 
     out_dir = args.output_dir.resolve()
@@ -158,7 +163,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
                 # 2. Data load & decompression (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("data_loading_time"):
-                    window_metadata = {}
+                    window_metadata = ({"window_name": "windowed", "window_policy": "already_windowed"}
+                                       if args.window == "windowed" else {})
                     win_npz = resolve_window_npz(
                         case_path, args.input_dir, window_dir,
                         required=args.window_dir is not None,
@@ -171,8 +177,9 @@ def main(argv=None, *, nodal: bool = False) -> int:
                             with np.load(win_npz, allow_pickle=False) as w_data:
                                 img_3d = abdomen_image(w_data, require_raw=False)
                         else:
-                            image = primary_sam_ct(npz_data, case_path, args.require_raw_hu)
-                            if isinstance(image, EayHU):
+                            image = (folder_sam_ct(npz_data, args.window) if args.window else
+                                     primary_sam_ct(npz_data, case_path, args.require_raw_hu))
+                            if isinstance(image, (EayHU, FolderHU)):
                                 window_metadata = image.metadata()
                                 img_3d = image.window()
                             else:
@@ -212,6 +219,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         prepared_prompts.append((ulab, z_mid, box_2d))
 
                 metadata = {
+                    **window_metadata,
                     "dataset": dataset_label,
                     "case_id": case_id,
                     "model_name": args.model_name,

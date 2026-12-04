@@ -9,7 +9,7 @@ description: >-
 
 # Reproducing RECIST-EffMedSAM2 Experiments
 
-For a normal release run, follow the [three-step README](README.md): keep the original CT NPZs in `data/inputs/`, download weights, then run `python3 run.py`. Do not ask the user to choose a device, checkpoint, window, or output path. The [CPU](configs/cpu/) and [GPU](configs/gpu/) profiles describe the three families. Do not substitute the quickstart for a manifest-bound paper replay.
+For a normal release run, follow the [three-step README](README.md): keep the original CT NPZs in `data/inputs/`, download weights, then run `python3 run_effmedsam2.py`, `python3 run_medsam2.py` or `python3 run_nninteractive.py`. For SAM select one named window per folder (default `soft_tissue`, or `lung`, `bone`, `windowed`); do not ask for numeric WW/WL. nnInteractive uses native HU. Device and output paths are automatic. The [CPU](configs/cpu/) and [GPU](configs/gpu/) profiles describe the three families. Do not substitute the quickstart for a manifest-bound paper replay.
 
 For advanced benchmark reproduction only, follow **Part A** sequentially to reproduce experiments from a clean clone, while enforcing every invariant in **Part B**.
 
@@ -147,7 +147,7 @@ Summarize observed results from:
 7. **Opt-in 1.25× nodal subset invariant ([`infer_nodal.py`](infer_nodal.py)):** Operates on one primary CT and a fresh non-existing output directory per run, gated by primary and window SHA-256 hashes and explicit positive `confirmed_short_axis_ids`; never infers anatomy, overwrites outputs, or alters ordinary scripts and `nnInteractive`.
 
 ### 2. Input Channels: HU & Normalized/Windowed
-- For routine SAM inference on EAY Final, keep the original site-split basename and pass only the primary NPZ. The two SAM scripts apply the published site-specific uint8 window. Do not infer site from voxel range or fabricate slope/intercept. An explicit reference twin still takes precedence; frozen CPU23/nodal manifests retain their identity requirements.
+- For the model runners, one named SAM window applies to the folder; the filename does not choose it. The older site-selected path is for advanced replay only.
 - **HU channel:** `nifti_stored_scaled_v1` reconstructs `float64` HU for `nnInteractive` and windows continuously to `float32 [0.0, 1.0]` (`L40/W400`) for `EffMedSAM2`/`MedSAM2`; direct unencoded `imgs` passes through to `nninteractive_image(..., require_raw=False)`.
 - **Normalized / pre-windowed channel (`float32` or legacy `uint8`):** `float32` in `[0.0, 1.0]` or `[0.0, 255.0]` (resized in `float32` via bilinear `cv2.resize`) or legacy `uint8 [0, 255]`.
 

@@ -71,6 +71,8 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
     ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     ap.add_argument("--gpu-index", type=int, default=None, help="Physical GPU index when --device cuda")
     ap.add_argument("--num-threads", type=int, default=1, help="Threads per run (default: 1)")
+    from utils.windows import add_window_argument
+    add_window_argument(ap, default=None)  # No flag on legacy CLIs preserves historical replay.
     ap.add_argument("--window-dir", type=Path, default=None, help="Optional pre-windowed/normalized twin dir")
     ap.add_argument(
         "--postprocess",
@@ -115,6 +117,8 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
 
 def main(argv=None, *, nodal: bool = False) -> int:
     args = build_parser(nodal=nodal).parse_args(argv)
+    if args.window and (args.window_dir or args.require_raw_hu or nodal or getattr(args, "benchmark_cpu_report", False)):
+        raise SystemExit("--window cannot override an explicit twin, strict raw-HU or frozen protocol.")
     from utils.stage_timer import StageTimers
     if args.tiny_sparse_label_io and (not args.tiny_low_memory or args.model_size != "tiny" or args.device != "cpu"):
         raise SystemExit("--tiny-sparse-label-io requires --tiny-low-memory and CPU Tiny")
@@ -173,6 +177,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
         resolve_window_npz,
     )
     from utils.eay_window import EayHU, primary_sam_ct
+    from utils.folder_ct import FolderHU, folder_sam_ct
     from utils.device_memory import reset_cuda_peaks
     from utils.monitor import CaseProfiler, plot_case, write_json_atomic
     from utils.postprocess import finalize_and_save_predictions
@@ -199,7 +204,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
         )
     cfg_arg = resolve_cfg(args.cfg)
     model_name = args.model_name or "EffMedSAM2"
-    window_dir = auto_window_dir(args.input_dir, args.window_dir)
+    window_dir = None if args.window else auto_window_dir(args.input_dir, args.window_dir)
     cases = discover_cases(args.input_dir, limit=args.limit, recursive=args.recursive)
 
     if policy is not None and len({p.stem for p in cases}) != len(cases):
@@ -279,7 +284,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     if trace: trace.mark("before_recist")
                     raw = None
                     eay = None
-                    window_metadata = {}
+                    window_metadata = ({"window_name": "windowed", "window_policy": "already_windowed"}
+                                       if args.window == "windowed" else {})
                     win_npz = clock.call("resolve_window_source", resolve_window_npz, case_path, args.input_dir, window_dir, required=args.window_dir is not None)
                     with np.load(case_path, allow_pickle=False) as npz_data:
                         with clock.stage("read_spacing_recist_gt"):
@@ -299,12 +305,14 @@ def main(argv=None, *, nodal: bool = False) -> int:
                             with clock.stage("load_window_twin"):
                                 with np.load(win_npz, allow_pickle=False) as w_data:
                                     img_3d = abdomen_image(w_data, require_raw=False)
-                        elif args.tiny_low_memory and "intensity_encoding" in npz_data:
+                        elif not args.window and args.tiny_low_memory and "intensity_encoding" in npz_data:
                             raw = clock.call("decode_stored_hu", stored_hu_input, npz_data)
                             img_3d = None  # Do not allocate a full windowed CT.
                         else:
-                            image = clock.call("load_image_and_window", primary_sam_ct, npz_data, case_path, args.require_raw_hu)
-                            if isinstance(image, EayHU):
+                            image = (clock.call("load_image_and_window", folder_sam_ct, npz_data, args.window)
+                                     if args.window else
+                                     clock.call("load_image_and_window", primary_sam_ct, npz_data, case_path, args.require_raw_hu))
+                            if isinstance(image, (EayHU, FolderHU)):
                                 window_metadata = image.metadata()
                                 if args.tiny_low_memory:
                                     eay, img_3d = image, None

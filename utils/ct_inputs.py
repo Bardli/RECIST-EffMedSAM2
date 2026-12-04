@@ -30,7 +30,8 @@ def raw_hu(data) -> np.ndarray:
     return hu
 
 
-def window_hu_planes(raw: tuple[np.ndarray, float, float], z_indices: list[int]) -> np.ndarray:
+def window_hu_planes(raw: tuple[np.ndarray, float, float], z_indices: list[int],
+                     *, width: int = 400, level: int = 40) -> np.ndarray:
     """Return only the requested axial planes, in ascending source order.
 
     The raw member and validation still cover the whole CT. For integer inputs
@@ -38,18 +39,18 @@ def window_hu_planes(raw: tuple[np.ndarray, float, float], z_indices: list[int])
     otherwise validate decoded HU on skipped planes too, before clipping.
     """
     stored, slope, intercept = raw
-    depth, height, width = stored.shape
+    depth, height, cols = stored.shape
     if (any(not isinstance(z, (int, np.integer)) or isinstance(z, bool) or not 0 <= z < depth
             for z in z_indices) or any(a >= b for a, b in zip(z_indices, z_indices[1:]))):
         raise ValueError("Z indices must be sorted, unique, and inside the source CT")
-    output = np.empty((len(z_indices), height, width), dtype=np.float32)
+    output = np.empty((len(z_indices), height, cols), dtype=np.float32)
     safe_domain = False
     if stored.dtype.kind in "iu":
         lim = np.iinfo(stored.dtype)
         endpoints = np.array([lim.min, lim.max], dtype=np.float64)
         with np.errstate(over="ignore", invalid="ignore"):
             safe_domain = bool(np.isfinite(endpoints * slope + intercept).all())
-    work = np.empty((height, width), dtype=np.float64)
+    work = np.empty((height, cols), dtype=np.float64)
     positions = {z: i for i, z in enumerate(z_indices)}
     for z in (z_indices if safe_domain else range(depth)):
         np.copyto(work, stored[z], casting="unsafe")
@@ -58,9 +59,10 @@ def window_hu_planes(raw: tuple[np.ndarray, float, float], z_indices: list[int])
         if not safe_domain and not np.isfinite(work).all():
             raise ValueError("Non-finite CT intensities")
         if z in positions:
-            np.clip(work, -160.0, 240.0, out=work)
-            np.add(work, 160.0, out=work)
-            np.divide(work, 400.0, out=work)
+            lo = level - width / 2
+            np.clip(work, lo, level + width / 2, out=work)
+            np.subtract(work, lo, out=work)
+            np.divide(work, width, out=work)
             output[positions[z]] = work  # cast to float32 only once, as in abdomen_image
     return output
 

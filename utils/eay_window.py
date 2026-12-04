@@ -9,6 +9,7 @@ from typing import Sequence
 import numpy as np
 
 from .ct_inputs import abdomen_image, raw_hu
+from .windows import WINDOWS
 
 # Final names encode the export bucket, *not* the primary diagnosis.
 _FINAL = re.compile(r"EAY131-\d+_acq\d+_\d+(?:\.\d+)*_seg\d+__([a-z_]+)(?:__roi\d+_cc\d+)?\.npz")
@@ -97,11 +98,11 @@ def _final_hu(image, keys, site: str) -> EayHU | None:
         if 0 <= lo <= hi <= 255:
             raise ValueError("Ambiguous EAY float64 intensities; supply its verified --window-dir")
     if site == "lung":
-        level, width = -600, 1500
+        width, level = WINDOWS["lung"]
     elif site == "bone":
-        level, width = 400, 1800
+        width, level = WINDOWS["bone"]
     elif site in _SOFT:
-        level, width = 40, 400
+        width, level = WINDOWS["soft_tissue"]
     else:
         raise ValueError(f"Unknown EAY Final site {site!r}; provide its verified --window-dir")
     return EayHU(image, site, level, width)

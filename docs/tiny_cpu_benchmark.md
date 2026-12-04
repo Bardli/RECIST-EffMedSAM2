@@ -2,7 +2,7 @@
 Use one fresh cold process, one physical input and one route per invocation. The
 approved source roster, not the contents of the prediction NPZ, determines the report.
 Use `--tiny-low-memory --tiny-sparse-label-io --benchmark-cpu-report --benchmark-roster ONE_ROSTER.json`.
-For this frozen, hash-bound replay, supply the previous source filenames and explicit EAY window twin. Ordinary Tiny inference on a canonical EAY Final NPZ selects its window without a twin. Standard base-path
+For this frozen, hash-bound replay, supply the previous source filenames and explicit EAY window twin. For ordinary inference on EAY Final use `run_effmedsam2.py --window lung` (or another appropriate preset); the folder window is explicit and does not require a twin. Standard base-path
 inputs may have additional labels: they are **not silently removed from inference**;
 only the frozen target rows are exported in the CPU23 table. Nodal inference still requires the original
 SHA-bound short-axis manifest; base exemptions do not replace it. Retain original

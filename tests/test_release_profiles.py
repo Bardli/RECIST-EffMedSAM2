@@ -10,7 +10,10 @@ import pytest
 from infer_effmedsam2 import build_parser as tiny_parser
 from infer_medsam2 import build_parser as med_parser
 from infer_nninteractive import build_parser as nn_parser
-import run
+from utils import release_profile as run
+import run_effmedsam2 as tiny
+import run_medsam2 as med
+import run_nninteractive as nn
 from utils.eay_window import native_nn_ct
 
 
@@ -59,8 +62,9 @@ def test_all_profiles_parsed_by_real_clis(installed, monkeypatch, hardware):
         seen.append(python.parent.parent.name)
         return hardware
     monkeypatch.setattr(run, "detect", detect)
-    jobs = run.plan(installed, run.MODELS)
-    assert seen == [".venv-sam", ".venv-nn"]
+    jobs = [job for module in (tiny, med, nn) for job in run.plan(installed, module.PROFILE,
+            window=None if module is nn else "soft_tissue")]
+    assert seen == [".venv-sam", ".venv-sam", ".venv-nn"]
     assert [j.output.name for j in jobs] == ["EffMedSAM2", "MedSAM2", "nnInteractive_box",
                                              "nnInteractive_point", "nnInteractive_scribble"]
     configs = [p().parse_args(j.command[2:]) for j,p in zip(jobs, [tiny_parser, med_parser] + [nn_parser]*3)]
@@ -69,25 +73,25 @@ def test_all_profiles_parsed_by_real_clis(installed, monkeypatch, hardware):
         assert cfg.output_dir.parent == installed / "runs" / hardware
         assert cfg.device == ("cpu" if hardware == "cpu" else "cuda") and cfg.gpu_index is None
         assert cfg.num_threads == 1 and not cfg.overwrite
-    tiny = configs[0]
-    assert tiny.tiny_low_memory == tiny.tiny_sparse_label_io == (hardware == "cpu")
-    assert tiny.postprocess == "moving_centroid" and not tiny.keep_model_loaded
+    tiny_config = configs[0]
+    assert tiny_config.tiny_low_memory == tiny_config.tiny_sparse_label_io == (hardware == "cpu")
+    assert tiny_config.postprocess == "moving_centroid" and not tiny_config.keep_model_loaded
     assert [n.prompt_mode for n in configs[2:]] == ["box", "3pt_25", "line"]
     assert all(n.interaction == "batch" and n.native_ct_only for n in configs[2:])
 
 
-def test_missing_weight_or_occupied_path_preflight_all(installed, monkeypatch):
+def test_missing_weight_or_occupied_path_preflight_all_nn_prompts(installed, monkeypatch):
     monkeypatch.setattr(run, "detect", lambda _: "cpu")
-    jobs = run.plan(installed, run.MODELS)
+    jobs = run.plan(installed, nn.PROFILE)
     last = jobs[-1].output
     last.mkdir(parents=True)
     (last / "keep.csv").write_text("preserve")
     with pytest.raises(ValueError, match="not empty"):
-        run.plan(installed, run.MODELS)
+        run.plan(installed, nn.PROFILE)
     assert (last / "keep.csv").read_text() == "preserve" and not jobs[0].output.exists()
     next(installed.glob("assets/**/checkpoint_final.pth")).unlink()
     with pytest.raises(ValueError, match="Missing weights for nninteractive"):
-        run.plan(installed, run.MODELS)
+        run.plan(installed, nn.PROFILE)
 
 
 def test_failed_case_stops_followup(installed, monkeypatch):
@@ -97,7 +101,8 @@ def test_failed_case_stops_followup(installed, monkeypatch):
         called.append(cmd[1])
         return SimpleNamespace(returncode=1)
     monkeypatch.setattr(subprocess, "run", fail)
-    assert run.main([], root=installed) == 1 and called == ["infer_effmedsam2.py"]
+    args = SimpleNamespace(input_dir=None, output_root=None)
+    assert run.execute(nn.PROFILE, args, root=installed) == 1 and called == ["infer_nninteractive.py"]
 
 
 def test_reject_small_keep_old_tiny_call():
