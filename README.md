@@ -63,7 +63,7 @@ Place the original files (or symlinks) directly in `data/inputs/`. Each NPZ cont
 | `imgs` | `(Z,Y,X)` | CT intensities. For SAM, use native HU with a named window, or pre-windowed `uint8` / float with `--window windowed`. |
 | `recist` | `(Z,Y,X)`, integer | 0 is background. Each positive lesion ID marks its own axial RECIST prompt on one slice. |
 | `spacing` | `(3,)`, float | Voxel spacing `[sx, sy, sz]` in mm; this is not array-axis order. |
-| `gts` or `gts_hidden` | `(Z,Y,X)`, integer, optional | Ground truth for scoring. Use the same lesion IDs as the prompts. |
+| `gts` | `(Z,Y,X)`, integer, optional | Ground truth for scoring. Use the same lesion IDs as the prompts. |
 | `intensity_encoding`, `hu_slope`, `hu_intercept` | scalars, for tagged HU | `nifti_stored_scaled_v1`: HU = stored value × slope + intercept. Keep these together. |
 | `origin`, `direction` | geometry, if present | Preserve original spatial metadata and the original EAY Final filename. Do not add artificial tags to an untagged Final file. |
 
