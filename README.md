@@ -26,7 +26,7 @@ The three [checkpoint digests](configs/weights.sha256), downloads and default lo
 ```text
 RECIST-EffMedSAM2/
 ├── data/
-│   └── inputs/           # place one case .npz per CT here
+│   └── inputs/           # input CT files (*.npz)
 ├── assets/               # checkpoints
 └── runs/                 # per-model predictions, metrics JSONs, plots, and results.csv
 ```
