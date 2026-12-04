@@ -169,3 +169,18 @@ def test_nn_cli_selects_only_one_profile(installed, monkeypatch, hardware, mode,
     # Repeating the same command must not re-run or overwrite that prompt.
     assert nn.main(["--prompt-mode", mode]) == 1
     assert calls == [mode] and all(p.read_text() == "previous" for p in untouched)
+
+
+@pytest.mark.parametrize("runner,option,flag,default,override", [
+    (tiny, "window", "--window", "soft_tissue", "lung"),
+    (med, "window", "--window", "soft_tissue", "windowed"),
+    (nn, "prompt_mode", "--prompt-mode", None, "3pt_25"),
+])
+def test_launcher_main_defaults_and_cli_overrides(monkeypatch, tmp_path, runner, option, flag, default, override):
+    seen = []
+    monkeypatch.setattr(runner, "execute", lambda profile, args: seen.append(args) or 0)
+    assert runner.main([]) == 0
+    assert (seen[-1].input_dir, seen[-1].output_root, getattr(seen[-1], option)) == (None, None, default)
+    inputs, outputs = tmp_path / "inputs", tmp_path / "results"
+    assert runner.main(["-i", str(inputs), "--output-root", str(outputs), flag, override]) == 0
+    assert (seen[-1].input_dir, seen[-1].output_root, getattr(seen[-1], option)) == (inputs, outputs, override)

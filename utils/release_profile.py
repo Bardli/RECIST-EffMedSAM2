@@ -85,9 +85,11 @@ def plan(root: Path, profile: Profile, *, input_path=None, output_root=None, win
     return jobs
 
 
-def add_io_options(parser):
-    parser.add_argument("-i", "--input-dir", type=Path, help="input folder or NPZ (default: data/inputs)")
-    parser.add_argument("--output-root", type=Path, help="alternative root instead of runs/")
+def add_io_options(parser, *, input_dir=None, output_root=None):
+    parser.add_argument("-i", "--input-dir", type=Path, default=input_dir,
+                        help=f"input folder or NPZ (default: {input_dir or 'data/inputs'})")
+    parser.add_argument("--output-root", type=Path, default=output_root,
+                        help=f"root for results (default: {output_root or 'runs/'})")
 
 
 def execute(profile: Profile, args, *, root=ROOT) -> int:

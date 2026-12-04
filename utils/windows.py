@@ -18,5 +18,5 @@ WINDOW_OPTIONS = (*WINDOWS, "windowed")
 
 def add_window_argument(parser, *, default=DEFAULT_WINDOW):
     parser.add_argument("--window", choices=WINDOW_OPTIONS, default=default,
-                        help="One preset per input folder; default: soft_tissue (abdomen). "
-                             "Use windowed for already-windowed SAM inputs.")
+                        help="One preset per input folder. Use windowed for already-windowed SAM inputs."
+                             + (f" Default: {default}." if default is not None else ""))
