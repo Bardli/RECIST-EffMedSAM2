@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from infer_effmedsam2 import build_parser as tiny_parser
-from infer_medsam2 import build_parser as med_parser
-from infer_nninteractive import build_parser as nn_parser
+import infer_effmedsam2 as tiny_cli
+import infer_medsam2 as med_cli
+import infer_nninteractive as nn_cli
 from utils import release_profile as run
 import run_effmedsam2 as tiny
 import run_medsam2 as med
@@ -56,7 +56,7 @@ def installed(tmp_path):
 
 
 @pytest.mark.parametrize("hardware", ["cpu", "gpu"])
-def test_all_profiles_parsed_by_real_clis(installed, monkeypatch, hardware):
+def test_all_profiles_parsed_by_real_clis(installed, monkeypatch, hardware, parse_cli):
     seen = []
     def detect(python):
         seen.append(python.parent.parent.name)
@@ -67,7 +67,8 @@ def test_all_profiles_parsed_by_real_clis(installed, monkeypatch, hardware):
     assert seen == [".venv-sam", ".venv-sam", ".venv-nn"]
     assert [j.output.name for j in jobs] == ["EffMedSAM2", "MedSAM2", "nnInteractive_box",
                                              "nnInteractive_point", "nnInteractive_scribble"]
-    configs = [p().parse_args(j.command[2:]) for j,p in zip(jobs, [tiny_parser, med_parser] + [nn_parser]*3)]
+    configs = [parse_cli(cli, job.command[2:])
+               for job, cli in zip(jobs, [tiny_cli, med_cli, nn_cli, nn_cli, nn_cli])]
     for job, cfg in zip(jobs, configs):
         assert cfg.input_dir == installed / "data/inputs" and cfg.output_dir == job.output
         assert cfg.output_dir.parent == installed / "runs" / hardware
@@ -105,10 +106,10 @@ def test_failed_case_stops_followup(installed, monkeypatch):
     assert run.execute(nn.PROFILE, args, root=installed) == 1 and called == ["infer_nninteractive.py"]
 
 
-def test_reject_small_keep_old_tiny_call():
-    assert tiny_parser().parse_args(["--model-size", "tiny"]).model_size == "tiny"
+def test_reject_small_keep_old_tiny_call(parse_cli):
+    assert parse_cli(tiny_cli, ["--model-size", "tiny"]).model_size == "tiny"
     with pytest.raises(SystemExit):
-        tiny_parser().parse_args(["--model-size", "small"])
+        parse_cli(tiny_cli, ["--model-size", "small"])
 
 
 def test_nn_release_native_only():
@@ -142,7 +143,7 @@ def test_cfg_cannot_relabel_another_architecture(tmp_path, monkeypatch):
 @pytest.mark.parametrize("mode,output", [("box", "nnInteractive_box"),
                                         ("3pt_25", "nnInteractive_point"),
                                         ("line", "nnInteractive_scribble")])
-def test_nn_cli_selects_only_one_profile(installed, monkeypatch, hardware, mode, output):
+def test_nn_cli_selects_only_one_profile(installed, monkeypatch, hardware, mode, output, parse_cli):
     monkeypatch.setattr(run, "detect", lambda _: hardware)
     # Pretend both unrelated prompts have already completed.
     untouched = []
@@ -154,7 +155,7 @@ def test_nn_cli_selects_only_one_profile(installed, monkeypatch, hardware, mode,
             untouched.append(path)
     calls = []
     def child(cmd, cwd):
-        opts = nn_parser().parse_args(cmd[2:])
+        opts = parse_cli(nn_cli, cmd[2:])
         assert cwd == installed and opts.input_dir == installed / "data/inputs"
         assert opts.device == ("cuda" if hardware == "gpu" else "cpu")
         assert opts.prompt_mode == mode and opts.native_ct_only and opts.interaction == "batch"

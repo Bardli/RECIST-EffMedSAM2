@@ -48,13 +48,13 @@ def test_exemption_preserves_entire_raw_channel_and_scores_both_ids(tmp_path):
     assert got['rows'][1]['dice'] == pytest.approx(2 / (1 + int(raw.sum())))
 
 
-def test_manifest_resolves_per_physical_input_and_fails_closed(tmp_path):
-    from infer_effmedsam2 import build_parser
+def test_manifest_resolves_per_physical_input_and_fails_closed(tmp_path, parse_cli):
+    import infer_effmedsam2 as tiny
     from utils.exemptions import load_policy
     manifest = tmp_path / 'policy.json'
     a, b = '1' * 64, '2' * 64
     manifest.write_text(json.dumps({'schema': 'recist-exempt-v1', 'inputs': {a: [19], b: []}}))
-    args = build_parser().parse_args(['-i', str(tmp_path), '--exempt-manifest', str(manifest)])
+    args = parse_cli(tiny, ['-i', str(tmp_path), '--exempt-manifest', str(manifest)])
     policy = load_policy(args)
     assert policy.ids_for(a, {2, 19}) == {19}
     assert policy.ids_for(b, {2, 19}) == set()
@@ -64,23 +64,22 @@ def test_manifest_resolves_per_physical_input_and_fails_closed(tmp_path):
         policy.ids_for(a, {2})
 
 
-def test_direct_ids_are_single_file_only_and_cannot_disable_all_postprocessing(tmp_path):
-    from infer_effmedsam2 import build_parser
+def test_direct_ids_are_single_file_only_and_cannot_disable_all_postprocessing(tmp_path, parse_cli):
+    import infer_effmedsam2 as tiny
     from utils.exemptions import load_policy
-    parser = build_parser()
     f = tmp_path / 'case.npz'
     f.touch()
-    assert load_policy(parser.parse_args([])) is None
+    assert load_policy(parse_cli(tiny, [])) is None
     single = ['-i', str(f), '--exempt-ids', '2', '19']
-    assert load_policy(parser.parse_args(single)).ids_for('any', {2, 19, 80}) == {2, 19}
+    assert load_policy(parse_cli(tiny, single)).ids_for('any', {2, 19, 80}) == {2, 19}
     with pytest.raises(ValueError, match='unprompted'):
-        load_policy(parser.parse_args(single)).ids_for('any', {1, 2})
+        load_policy(parse_cli(tiny, single)).ids_for('any', {1, 2})
     for argv, error in [(['-i', str(tmp_path), '--exempt-ids', '1'], 'one explicit input'),
                         (single + ['--postprocess', 'none'], 'moving_centroid'),
                         (['-i', str(f), '--exempt-ids', '1', '1'], 'Duplicate'),
                         (['-i', str(f), '--exempt-ids', '0'], 'positive')]:
         with pytest.raises(ValueError, match=error):
-            load_policy(parser.parse_args(argv))
+            load_policy(parse_cli(tiny, argv))
 
 
 @pytest.mark.parametrize("inputs", [
@@ -90,13 +89,13 @@ def test_direct_ids_are_single_file_only_and_cannot_disable_all_postprocessing(t
     '{"%s": [1,1]}' % ('a' * 64),
     '{"%s": [], "%s": [1]}' % ('a' * 64, 'a' * 64),
 ])
-def test_bad_manifest_is_rejected(tmp_path, inputs):
-    from infer_effmedsam2 import build_parser
+def test_bad_manifest_is_rejected(tmp_path, inputs, parse_cli):
+    import infer_effmedsam2 as tiny
     from utils.exemptions import load_policy
     f = tmp_path / 'policy.json'
     f.write_text('{"schema":"recist-exempt-v1","inputs":' + inputs + '}')
     with pytest.raises(ValueError):
-        load_policy(build_parser().parse_args(['--exempt-manifest', str(f)]))
+        load_policy(parse_cli(tiny, ['--exempt-manifest', str(f)]))
 
 
 @pytest.fixture

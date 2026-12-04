@@ -29,7 +29,7 @@ def detect_fold(checkpoint_dir: Path) -> int | str:
     return "all" if "fold_all" in folds else int(folds[0].split("_")[1])
 
 
-def build_parser() -> argparse.ArgumentParser:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("-i", "--input-dir", type=Path, default=Path("data/inputs"), help="Input NPZ file or folder")
     ap.add_argument("-o", "--output-dir", type=Path, default=None, help="Output folder (default: runs/<model_name>)")
@@ -55,11 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--audit-hashes", action="store_true",
                     help="Hash source, checkpoint and prediction outside the case profiler (default: off)")
     ap.add_argument("--overwrite", action="store_true")
-    return ap
+    args = ap.parse_args(argv)
+    return _run_inference(args)
 
 
-def main() -> int:
-    args = build_parser().parse_args()
+def _run_inference(args: argparse.Namespace) -> int:
     if args.num_threads < 1:
         raise SystemExit("--num-threads must be >= 1")
 

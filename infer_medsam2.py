@@ -34,7 +34,7 @@ def resolve_cfg(cfg: str | None) -> str:
     return "/" + str(cand)
 
 
-def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
+def main(argv=None, *, nodal: bool = False) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("-i", "--input-dir", type=Path, required=nodal, default=Path("data/inputs"), help="Input NPZ file or folder")
     ap.add_argument("-o", "--output-dir", type=Path, required=nodal, default=Path("runs/MedSAM2"), help="Output folder")
@@ -63,11 +63,11 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
     ap.add_argument("--overwrite", action="store_true")
     if nodal:
         ap.add_argument("--nodal-manifest", required=True, type=Path, help="Hash-bound confirmed short-axis IDs for this input")
-    return ap
+    args = ap.parse_args(argv)
+    return _run_inference(args, nodal=nodal)
 
 
-def main(argv=None, *, nodal: bool = False) -> int:
-    args = build_parser(nodal=nodal).parse_args(argv)
+def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
     if args.window and (args.window_dir or args.require_raw_hu or nodal or getattr(args, "benchmark_cpu_report", False)):
         raise SystemExit("--window cannot override an explicit twin, strict raw-HU or frozen protocol.")
     if args.num_threads < 1:
