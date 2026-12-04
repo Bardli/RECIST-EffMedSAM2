@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--gpu-index", type=int, default=None, help="Physical GPU index when --device cuda")
     ap.add_argument("--num-threads", type=int, default=1, help="Threads per run (default: 1)")
     ap.add_argument("--require-raw-hu", action="store_true")
+    ap.add_argument("--native-ct-only", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--dataset", type=str, default=None, help="Dataset name recorded in CSVs")
     ap.add_argument("--limit", type=int, default=None, help="Process at most N cases")
     ap.add_argument("--recursive", action="store_true", help="Search --input-dir recursively")
@@ -162,7 +163,11 @@ def main() -> int:
                 # 2. Data load & decompression (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("data_loading_time"):
                     with np.load(case_path, allow_pickle=False) as data:
-                        imgs = nninteractive_image(data, require_raw=args.require_raw_hu)
+                        if args.native_ct_only and not args.require_raw_hu:
+                            from utils.eay_window import native_nn_ct
+                            imgs = native_nn_ct(data, case_path)
+                        else:
+                            imgs = nninteractive_image(data, require_raw=args.require_raw_hu)
                         recist = np.asarray(data["recist"])
                         spacing = np.asarray(data["spacing"])
                         gts, _ = load_gt(data, "auto", case_path.name)

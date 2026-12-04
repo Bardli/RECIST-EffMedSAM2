@@ -1,4 +1,4 @@
-"""Standalone RECIST-EffMedSAM2 inference (Tiny/Small) with efficiency profiling and CSV export."""
+"""Standalone RECIST-EffMedSAM2 inference (Tiny) with efficiency profiling and CSV export."""
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -21,20 +21,14 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 BOX_SCALE = 1.0
 Z_SLAB_SCALE = 1.6
 
-DEFAULT_CHECKPOINT_BY_SIZE = {
-    "tiny": Path("assets/RECIST-EffTiny-m8/checkpoints/checkpoint_40.pt"),
-    "small": Path("assets/RECIST-EffSmall-m8/checkpoints/checkpoint_40.pt"),
-}
-DEFAULT_CFG_BY_SIZE = {
-    "tiny": "configs/efficienttam_ti_512x512.yaml",
-    "small": "configs/efficienttam_s_512x512.yaml",
-}
+DEFAULT_CHECKPOINT = Path("assets/RECIST-EffTiny-m8/checkpoints/checkpoint_40.pt")
+DEFAULT_CFG = "configs/efficienttam_ti_512x512.yaml"
 
 
-def resolve_cfg(cfg: str | None, model_size: str) -> str:
+def resolve_cfg(cfg: str | None) -> str:
     pkg = importlib.import_module("efficient_track_anything")
     pkg_dir = Path(pkg.__file__).resolve().parent
-    rel = DEFAULT_CFG_BY_SIZE[model_size]
+    rel = DEFAULT_CFG
     if cfg is None:
         cand = pkg_dir / rel
     else:
@@ -44,7 +38,10 @@ def resolve_cfg(cfg: str | None, model_size: str) -> str:
         raise FileNotFoundError(
             f"Config YAML not found: {cand} (install MedSAM2 editable via -e .venv-sam/src/MedSAM2)"
         )
-    return "/" + str(cand)
+    canonical = pkg_dir / DEFAULT_CFG
+    if cfg is not None and (not canonical.is_file() or cand.read_bytes() != canonical.read_bytes()):
+        raise ValueError("The release supports only the pinned EffMedSAM2 Tiny architecture.")
+    return "/" + str(canonical)
 
 
 def _normalized_tensor(planes):
@@ -68,8 +65,8 @@ def build_parser(*, nodal: bool = False) -> argparse.ArgumentParser:
     ap.add_argument("-i", "--input-dir", type=Path, required=nodal, default=Path("data/inputs"), help="Input NPZ file or folder")
     ap.add_argument("-o", "--output-dir", type=Path, required=nodal, default=Path("runs/EffMedSAM2"), help="Output folder")
     ap.add_argument("--checkpoint", type=Path, default=None, help="Path to checkpoint (.pt)")
-    ap.add_argument("--model-size", choices=("tiny", "small"), default="tiny")
-    ap.add_argument("--cfg", type=str, default=None, help="Optional YAML config override")
+    ap.add_argument("--model-size", choices=("tiny",), default="tiny", help=argparse.SUPPRESS)
+    ap.add_argument("--cfg", type=str, default=None, help=argparse.SUPPRESS)
     ap.add_argument("--model-name", type=str, default=None, help="Model name written into CSVs (default: EffMedSAM2)")
     ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     ap.add_argument("--gpu-index", type=int, default=None, help="Physical GPU index when --device cuda")
@@ -175,7 +172,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
         window_hu_planes,
         resolve_window_npz,
     )
-    from utils.eay_window import EayHU, has_final_name, primary_sam_ct
+    from utils.eay_window import EayHU, primary_sam_ct
     from utils.device_memory import reset_cuda_peaks
     from utils.monitor import CaseProfiler, plot_case, write_json_atomic
     from utils.postprocess import finalize_and_save_predictions
@@ -195,13 +192,13 @@ def main(argv=None, *, nodal: bool = False) -> int:
     except RuntimeError:
         pass
 
-    ckpt_path = (args.checkpoint or DEFAULT_CHECKPOINT_BY_SIZE[args.model_size]).resolve()
+    ckpt_path = (args.checkpoint or DEFAULT_CHECKPOINT).resolve()
     if not ckpt_path.is_file():
         raise FileNotFoundError(
             f"Checkpoint not found: {ckpt_path}. Run scripts/download_weights.sh or pass --checkpoint."
         )
-    cfg_arg = resolve_cfg(args.cfg, args.model_size)
-    model_name = args.model_name or ("EffMedSAM2" if args.model_size == "tiny" else "EffMedSAM2_small")
+    cfg_arg = resolve_cfg(args.cfg)
+    model_name = args.model_name or "EffMedSAM2"
     window_dir = auto_window_dir(args.input_dir, args.window_dir)
     cases = discover_cases(args.input_dir, limit=args.limit, recursive=args.recursive)
 
@@ -283,7 +280,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     raw = None
                     eay = None
                     window_metadata = {}
-                    win_npz = clock.call("resolve_window_source", resolve_window_npz, case_path, args.input_dir, window_dir, required=args.window_dir is not None or not has_final_name(case_path))
+                    win_npz = clock.call("resolve_window_source", resolve_window_npz, case_path, args.input_dir, window_dir, required=args.window_dir is not None)
                     with np.load(case_path, allow_pickle=False) as npz_data:
                         with clock.stage("read_spacing_recist_gt"):
                             spacing = np.asarray(npz_data["spacing"])

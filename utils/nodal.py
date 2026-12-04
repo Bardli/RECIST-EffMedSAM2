@@ -21,7 +21,7 @@ def bind_request(args):
             or getattr(args, "postprocess", "moving_centroid") != "moving_centroid"
             or getattr(args, "exempt_ids", None) is not None
             or getattr(args, "exempt_manifest", None) is not None):
-        raise ValueError("Fixed nodal protocol: no padding, Small, exemptions, disabled clipping or overwrite")
+        raise ValueError("Fixed nodal protocol: no padding, exemptions, disabled clipping or overwrite")
     if args.gts_path is not None:
         raise ValueError("Use the primary NPZ for GT or run without GT; external GT is not hash-bound")
     raw = args.nodal_manifest.read_bytes()

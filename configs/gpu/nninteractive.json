@@ -1,0 +1,31 @@
+{
+  "device": "cuda",
+  "input_dir": "data/inputs",
+  "num_threads": 1,
+  "runs": [
+    {
+      "output_dir": "runs/gpu/nnInteractive_box",
+      "args": [
+        "--prompt-mode",
+        "box",
+        "--native-ct-only"
+      ]
+    },
+    {
+      "output_dir": "runs/gpu/nnInteractive_point",
+      "args": [
+        "--prompt-mode",
+        "3pt_25",
+        "--native-ct-only"
+      ]
+    },
+    {
+      "output_dir": "runs/gpu/nnInteractive_scribble",
+      "args": [
+        "--prompt-mode",
+        "line",
+        "--native-ct-only"
+      ]
+    }
+  ]
+}

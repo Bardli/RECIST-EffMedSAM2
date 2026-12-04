@@ -79,7 +79,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
     from sam2.build_sam import build_sam2_video_predictor_npz
 
     from utils.csv_io import write_model_csv
-    from utils.eay_window import EayHU, has_final_name, primary_sam_ct
+    from utils.eay_window import EayHU, primary_sam_ct
     from utils.ct_inputs import (
         abdomen_image,
         auto_window_dir,
@@ -161,7 +161,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                     window_metadata = {}
                     win_npz = resolve_window_npz(
                         case_path, args.input_dir, window_dir,
-                        required=args.window_dir is not None or not has_final_name(case_path),
+                        required=args.window_dir is not None,
                     )
                     with np.load(case_path, allow_pickle=False) as npz_data:
                         spacing = np.asarray(npz_data["spacing"])

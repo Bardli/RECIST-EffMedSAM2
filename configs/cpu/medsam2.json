@@ -1,0 +1,11 @@
+{
+  "device": "cpu",
+  "input_dir": "data/inputs",
+  "num_threads": 1,
+  "runs": [
+    {
+      "output_dir": "runs/cpu/MedSAM2",
+      "args": []
+    }
+  ]
+}

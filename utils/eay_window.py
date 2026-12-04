@@ -8,7 +8,7 @@ from typing import Sequence
 
 import numpy as np
 
-from .ct_inputs import abdomen_image
+from .ct_inputs import abdomen_image, raw_hu
 
 # Final names encode the export bucket, *not* the primary diagnosis.
 _FINAL = re.compile(r"EAY131-\d+_acq\d+_\d+(?:\.\d+)*_seg\d+__([a-z_]+)(?:__roi\d+_cc\d+)?\.npz")
@@ -59,11 +59,30 @@ def primary_sam_ct(data, path: Path, require_raw: bool = False) -> EayHU | np.nd
     if not match or "intensity_encoding" in keys or require_raw:
         return abdomen_image(data, require_raw=require_raw)
     image = np.asarray(data["imgs"])
+    hu = _final_hu(image, keys, match.group(1))
+    return hu if hu is not None else abdomen_image({"imgs": image})
+
+
+def native_nn_ct(data, path: Path) -> np.ndarray:
+    """Quickstart: no SAM window or normalized-input fallback for nnInteractive."""
+    keys = data.files if hasattr(data, "files") else data.keys()
+    if "intensity_encoding" in keys:
+        return raw_hu(data)
+    match = _FINAL.fullmatch(path.name)
+    if match:
+        hu = _final_hu(np.asarray(data["imgs"]), keys, match.group(1))
+        if hu is not None:
+            return hu.imgs
+    raise ValueError("nnInteractive needs native HU: use a tagged CT or its original EAY Final HU NPZ. "
+                     "A pre-windowed SAM image cannot restore HU.")
+
+
+def _final_hu(image, keys, site: str) -> EayHU | None:
     is_int16 = image.dtype.kind == "i" and image.dtype.itemsize == 2
     is_float64 = image.dtype.kind == "f" and image.dtype.itemsize == 8
     if not (is_int16 or is_float64):
         # Includes pre-windowed EAY uint8 twins: normalize, never re-window.
-        return abdomen_image({"imgs": image})
+        return None
     if "hu_slope" in keys or "hu_intercept" in keys:
         raise ValueError("Ambiguous EAY CT: scaling fields without intensity_encoding")
     if (image.ndim != 3 or not image.size or
@@ -77,7 +96,6 @@ def primary_sam_ct(data, path: Path, require_raw: bool = False) -> EayHU | np.nd
             raise ValueError("Non-finite EAY CT")
         if 0 <= lo <= hi <= 255:
             raise ValueError("Ambiguous EAY float64 intensities; supply its verified --window-dir")
-    site = match.group(1)
     if site == "lung":
         level, width = -600, 1500
     elif site == "bone":

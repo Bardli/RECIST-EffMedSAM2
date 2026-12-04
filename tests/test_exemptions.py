@@ -76,7 +76,6 @@ def test_direct_ids_are_single_file_only_and_cannot_disable_all_postprocessing(t
     with pytest.raises(ValueError, match='unprompted'):
         load_policy(parser.parse_args(single)).ids_for('any', {1, 2})
     for argv, error in [(['-i', str(tmp_path), '--exempt-ids', '1'], 'one explicit input'),
-                        (single + ['--model-size', 'small'], 'tiny'),
                         (single + ['--postprocess', 'none'], 'moving_centroid'),
                         (['-i', str(f), '--exempt-ids', '1', '1'], 'Duplicate'),
                         (['-i', str(f), '--exempt-ids', '0'], 'positive')]:
@@ -136,7 +135,8 @@ def tiny_cli(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, pkg.__name__, pkg)
     monkeypatch.setitem(sys.modules, backend.__name__, backend)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    ckpt, cfg = tmp_path / "test.pt", tmp_path / "test.yaml"
+    ckpt, cfg = tmp_path / "test.pt", tmp_path / "configs/efficienttam_ti_512x512.yaml"
+    cfg.parent.mkdir(exist_ok=True)
     ckpt.touch()
     cfg.touch()
     prompt = np.zeros((2, 32, 32), dtype=np.uint16)

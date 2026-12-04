@@ -3,7 +3,7 @@
 #   CPU-only: uv pip install --python .venv-sam/bin/python torch torchvision --index-url https://download.pytorch.org/whl/cpu
 #   CUDA:     uv pip install --python .venv-sam/bin/python torch torchvision
 #
-# Install the pinned upstream MedSAM2 checkout editable as described in README.md;
+# Install the pinned upstream MedSAM2 checkout editable as described in docs/install.md;
 # its regular wheel omits the EfficientTAM Hydra configuration files.
 setuptools>=68.0
 wheel

@@ -61,13 +61,3 @@ echo "[verify] Checking downloaded checkpoints against $MANIFEST..."
   cd "$ASSETS_DIR"
   grep -E 'RECIST-EffTiny-m8|MedSAM2-RECIST|nninteractive_hf_models' "$MANIFEST" | sha256sum -c -
 )
-
-EFF_SMALL="$ASSETS_DIR/RECIST-EffSmall-m8/checkpoints/checkpoint_40.pt"
-if [[ -f "$EFF_SMALL" ]]; then
-  echo ""
-  echo "[verify] Checking optional RECIST-EffSmall-m8 checkpoint..."
-  (
-    cd "$ASSETS_DIR"
-    grep 'RECIST-EffSmall-m8' "$MANIFEST" | sha256sum -c -
-  )
-fi

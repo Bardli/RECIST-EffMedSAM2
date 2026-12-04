@@ -7,13 +7,13 @@ Use [`infer_nodal.py`](../infer_nodal.py) **only for lesion IDs whose original a
 | `infer_nodal.py tiny` | Square box and 1.6× Z slab from the derived diameter on the original RECIST slice | Per-slice moving-centroid disk, radius = half the nominal derived physical length |
 | `infer_nodal.py medsam2` | Same square box; full-Z propagation | No postprocessing |
 
-There is no nodal command for Small or nnInteractive. For a historical Tiny protocol requiring clipping exemptions, use the [ordinary exemption options](../README.md#exempt-specific-tiny-lesions-from-moving-centroid-clipping). An exemption does not scale the box. Its IDs are **not** a roster of verified short-axis measurements.
+There is no nodal command for nnInteractive. For a historical Tiny protocol requiring clipping exemptions, use the [ordinary exemption options](advanced.md#exempt-specific-tiny-lesions-from-moving-centroid-clipping). An exemption does not scale the box. Its IDs are **not** a roster of verified short-axis measurements.
 
 ## Run one case
 
 1. Use the positive **case-local ID in the original RECIST raster**, not a channel index. Verify the input and its exact window twin against your dataset ledger. Do not select lesions by filename, anatomical site, a previous exemption, or predicted shape.
 2. Create a private JSON manifest for that case; example below. Replace the digest strings with actual SHA256 values (use `sha256sum` on the original files). Use JSON `null` for `window_sha256` **only** when the intended protocol uses the primary input itself for intensities. Do not substitute that mode for a protocol requiring a particular window.
-3. After installing the [SAM runtime and weights](../README.md#installation), run one or both methods with **new, nonexistent** output directories:
+3. After installing the [SAM runtime and weights](install.md), run one or both methods with **new, nonexistent** output directories:
 
 ```json
 {

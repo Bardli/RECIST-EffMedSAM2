@@ -9,7 +9,9 @@ description: >-
 
 # Reproducing RECIST-EffMedSAM2 Experiments
 
-Follow **Part A** sequentially to reproduce experiments from a clean clone, while enforcing every invariant in **Part B**.
+For a normal release run, follow the [three-step README](README.md): keep the original CT NPZs in `data/inputs/`, download weights, then run `python3 run.py`. Do not ask the user to choose a device, checkpoint, window, or output path. The [CPU](configs/cpu/) and [GPU](configs/gpu/) profiles describe the three families. Do not substitute the quickstart for a manifest-bound paper replay.
+
+For advanced benchmark reproduction only, follow **Part A** sequentially to reproduce experiments from a clean clone, while enforcing every invariant in **Part B**.
 
 ---
 
@@ -20,7 +22,7 @@ Ask the user once **only** for details they have not already specified:
 1. **Input NPZ directory:** (default `data/inputs/`; optional pre-windowed SAM twins in `data/window_twins/` or `--window-dir`). Ask whether subdirectories should be scanned (`--recursive`).
 2. **Execution device:** `cpu` (default) or `cuda` with explicit `--gpu-index N`.
 3. **Models to run:** any subset or all of `infer_effmedsam2.py`, `infer_medsam2.py`, and `infer_nninteractive.py` (`--prompt-mode box | 3pt_25 | line`).
-4. **Postprocessing:** for `infer_effmedsam2.py`, `--postprocess moving_centroid` (default) or `none`. For Tiny use `--exempt-ids` only with one explicit NPZ file, or `--exempt-manifest` for hash-bound case-local exemptions. See the README; do not reuse numeric IDs across cases.
+4. **Postprocessing:** for `infer_effmedsam2.py`, `--postprocess moving_centroid` (default) or `none`. For Tiny use `--exempt-ids` only with one explicit NPZ file, or `--exempt-manifest` for hash-bound case-local exemptions. See [advanced options](docs/advanced.md); do not reuse numeric IDs across cases.
 5. **Rollout gate:** confirm stopping after a **1-case smoke test (`--limit 1`)** for review before running the full cohort (default), unless the user explicitly asks for an unattended full run.
 
 For lymph nodes, follow the [nodal prompt guide](docs/nodal_prompts.md) before the smoke test. For verified short-axis lesions, use `infer_nodal.py tiny|medsam2` with the case- and window-hash-bound manifest in that guide. Use a fresh output directory per case/model/device. Do not infer eligibility from anatomy, reuse a clipping-exemption list, rewrite inputs, or change nnInteractive.
@@ -80,7 +82,7 @@ Download and SHA-256-verify all three default checkpoints (`RECIST-EffTiny-m8`, 
 ```bash
 bash scripts/download_weights.sh
 ```
-Confirm `assets/RECIST-EffTiny-m8/checkpoints/checkpoint_40.pt` (and the `MedSAM2` / `nnInteractive_v1.0` files) passed verification. Only the optional `--model-size small` variant (`assets/RECIST-EffSmall-m8/checkpoints/checkpoint_40.pt`) requires a locally supplied checkpoint path via `--checkpoint` if explicitly requested.
+Confirm `assets/RECIST-EffTiny-m8/checkpoints/checkpoint_40.pt` (and the `MedSAM2` / `nnInteractive_v1.0` files) passed verification.
 
 ### Step 5: Validate Input NPZs (HU & Normalized/Windowed Channels)
 Inspect at least one input `.npz` (without leaking patient IDs or CT arrays) to confirm keys, shape, dtype, and `utils/ct_inputs.py` compatibility:

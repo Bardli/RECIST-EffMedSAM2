@@ -1,0 +1,11 @@
+{
+  "device": "cuda",
+  "input_dir": "data/inputs",
+  "num_threads": 1,
+  "runs": [
+    {
+      "output_dir": "runs/gpu/EffMedSAM2",
+      "args": []
+    }
+  ]
+}

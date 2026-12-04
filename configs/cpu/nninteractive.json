@@ -1,0 +1,31 @@
+{
+  "device": "cpu",
+  "input_dir": "data/inputs",
+  "num_threads": 1,
+  "runs": [
+    {
+      "output_dir": "runs/cpu/nnInteractive_box",
+      "args": [
+        "--prompt-mode",
+        "box",
+        "--native-ct-only"
+      ]
+    },
+    {
+      "output_dir": "runs/cpu/nnInteractive_point",
+      "args": [
+        "--prompt-mode",
+        "3pt_25",
+        "--native-ct-only"
+      ]
+    },
+    {
+      "output_dir": "runs/cpu/nnInteractive_scribble",
+      "args": [
+        "--prompt-mode",
+        "line",
+        "--native-ct-only"
+      ]
+    }
+  ]
+}

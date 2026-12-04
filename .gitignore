@@ -25,3 +25,9 @@ assets/
 *.tar.gz
 *.tgz
 .DS_Store
+
+# Ignore directory symlinks to external local data, assets or environments too.
+/assets
+/data
+/.venv-*
+/runs

@@ -1,7 +1,7 @@
 # EfficientMedSAM2 Tiny: lower-memory CPU inference
 
 Use the SAM environment and paper Tiny epoch-40 weights from the main README.
-CPU Tiny only. Existing commands without these flags, CUDA, Small, MedSAM2 and nnInteractive keep their original execution paths.
+CPU Tiny only. Existing commands without these flags, CUDA, MedSAM2 and nnInteractive keep their original execution paths.
 
 ~~~bash
 # Same per-scan cold starts as the reference. Use other input options exactly as before.
