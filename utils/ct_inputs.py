@@ -95,7 +95,8 @@ def abdomen_image(data, require_raw: bool = False) -> np.ndarray:
         )
     raise ValueError(
         f"Windowed/normalized SAM input must be a 3D float ([0, 1] or [0, 255]) or uint8 volume, "
-        f"got dtype={image.dtype}"
+        f"got dtype={image.dtype}. For untagged EAY Final HU, keep its original site-split filename; "
+        "otherwise supply the verified --window-dir."
     )
 
 
@@ -189,6 +190,7 @@ def resolve_window_npz(
     case_path: Path,
     input_root: Path,
     window_dir: Path | None,
+    *, required: bool = True,
 ) -> Path | None:
     """Resolve the matching pre-windowed companion NPZ for ``case_path``."""
     if window_dir is None:
@@ -205,4 +207,6 @@ def resolve_window_npz(
     cand = Path(window_dir) / case_path.name
     if cand.is_file():
         return cand.resolve()
+    if not required:
+        return None
     raise FileNotFoundError(f"Window twin NPZ missing for {case_path.name} under {window_dir}")

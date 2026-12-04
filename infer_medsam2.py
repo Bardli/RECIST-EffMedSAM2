@@ -79,6 +79,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
     from sam2.build_sam import build_sam2_video_predictor_npz
 
     from utils.csv_io import write_model_csv
+    from utils.eay_window import EayHU, has_final_name, primary_sam_ct
     from utils.ct_inputs import (
         abdomen_image,
         auto_window_dir,
@@ -157,7 +158,11 @@ def main(argv=None, *, nodal: bool = False) -> int:
 
                 # 2. Data load & decompression (excluded from total_model_time_load_infer_post_s)
                 with profiler.phase("data_loading_time"):
-                    win_npz = resolve_window_npz(case_path, args.input_dir, window_dir)
+                    window_metadata = {}
+                    win_npz = resolve_window_npz(
+                        case_path, args.input_dir, window_dir,
+                        required=args.window_dir is not None or not has_final_name(case_path),
+                    )
                     with np.load(case_path, allow_pickle=False) as npz_data:
                         spacing = np.asarray(npz_data["spacing"])
                         recist = np.asarray(npz_data["recist"])
@@ -166,7 +171,13 @@ def main(argv=None, *, nodal: bool = False) -> int:
                             with np.load(win_npz, allow_pickle=False) as w_data:
                                 img_3d = abdomen_image(w_data, require_raw=False)
                         else:
-                            img_3d = abdomen_image(npz_data, require_raw=args.require_raw_hu)
+                            image = primary_sam_ct(npz_data, case_path, args.require_raw_hu)
+                            if isinstance(image, EayHU):
+                                window_metadata = image.metadata()
+                                img_3d = image.window()
+                            else:
+                                img_3d = image
+                            del image
                     if img_3d.shape != recist.shape:
                         raise ValueError(f"Image shape {img_3d.shape} != RECIST shape {recist.shape}")
 
@@ -275,6 +286,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         "spacing_xyz": [float(s) for s in spacing],
                         "rows": receipt["rows"],
                         **({**nodal_meta, "nodal_geometry": axes} if nodal else {}),
+                        **window_metadata,
                         "status": "ok",
                         "error": "",
                     },
@@ -300,6 +312,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
                 )
 
         assert record is not None
+        if record.get("error"):
+            print(f"{case_id}: {record['error']} (details: {metrics_json})", file=sys.stderr)
         if record["status"] == "ok":
             record.update(source_sha256=source_sha, checkpoint_sha256=ckpt_sha,
                           output_sha256=sha256(out_npz) if args.audit_hashes else None)

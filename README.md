@@ -97,7 +97,7 @@ RECIST-EffMedSAM2/
 ```
 
 Each `.npz` file stores one 3D CT scan in `(Z, Y, X)` order:
-- `imgs`: preserved HU CT volume (`intensity_encoding="nifti_stored_scaled_v1"` with `hu_slope`/`hu_intercept`), raw unencoded HU, or a pre-windowed/normalized volume (`float32` in `[0, 1]` / `[0, 255]`, or legacy `uint8`).
+- `imgs`: preserved HU CT volume (`intensity_encoding="nifti_stored_scaled_v1"` with `hu_slope`/`hu_intercept`), unencoded HU from an identifiable EAY Final file, or a pre-windowed/normalized volume (`float32` in `[0, 1]` / `[0, 255]`, or legacy `uint8`).
 - `recist`: integer `(Z, Y, X)` mask with non-zero lesion IDs drawn on each lesion's axial RECIST slice.
 - `spacing`: float `(3,)` physical voxel spacing `[sx, sy, sz]` in mm.
 - `gts` *(optional)*: integer `(Z, Y, X)` ground-truth mask for Dice and volume evaluation.
@@ -105,7 +105,15 @@ Each `.npz` file stores one 3D CT scan in `(Z, Y, X)` order:
 > [!IMPORTANT]
 > **Keep CT intensities at full precision whenever possible:**
 > - **`nnInteractive`** expects raw unwindowed Hounsfield Units (passed straight through as `float32`).
-> - **`EffMedSAM2` & `MedSAM2`** window HU volumes continuously in `float32` (`L40/W400`) and resize `float32` inputs via bilinear `cv2.resize` without `uint8` truncation (legacy `uint8` twins remain supported for compatibility).
+> - **`EffMedSAM2` & `MedSAM2`** window tagged `nifti_stored_scaled_v1` HU volumes continuously in `float32` (`L40/W400`) and resize `float32` inputs via bilinear `cv2.resize` without `uint8` truncation (legacy `uint8` twins remain supported for compatibility).
+
+**EAY131 Final NPZ — one input, no window argument.** Keep the original site-split filename (including the site after `__`); copying just that Final NPZ is enough. Standard Tiny and MedSAM2 read its CT and RECIST together and use the matching GT for scoring when present. With cases in `data/inputs/`, run:
+
+```bash
+.venv-sam/bin/python infer_effmedsam2.py
+```
+
+For another location, pass only `-i /path/to/case.npz` or `-i /path/to/cases`. Lung uses L−600/W1500, bone L400/W1800, and the other recognized Final sites L40/W400 (including pleura and lymph nodes). This reproduces the exporter's uint8 truncation before model normalization; **never infer anatomical site from the HU range**. Do not rename an unrecognized input to force a window. An explicit `--window-dir` still takes precedence. Window selection does not identify confirmed short-axis prompts or bypass the [frozen CPU23/nodal replay checks](docs/tiny_cpu_benchmark.md).
 
 ### 3. Run inference & merge CSVs
 

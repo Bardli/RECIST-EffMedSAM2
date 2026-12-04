@@ -175,6 +175,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
         window_hu_planes,
         resolve_window_npz,
     )
+    from utils.eay_window import EayHU, has_final_name, primary_sam_ct
     from utils.device_memory import reset_cuda_peaks
     from utils.monitor import CaseProfiler, plot_case, write_json_atomic
     from utils.postprocess import finalize_and_save_predictions
@@ -280,7 +281,9 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         trace = LoadTrace(profiler._start_mono)
                     if trace: trace.mark("before_recist")
                     raw = None
-                    win_npz = clock.call("resolve_window_source", resolve_window_npz, case_path, args.input_dir, window_dir)
+                    eay = None
+                    window_metadata = {}
+                    win_npz = clock.call("resolve_window_source", resolve_window_npz, case_path, args.input_dir, window_dir, required=args.window_dir is not None or not has_final_name(case_path))
                     with np.load(case_path, allow_pickle=False) as npz_data:
                         with clock.stage("read_spacing_recist_gt"):
                             spacing = np.asarray(npz_data["spacing"])
@@ -303,9 +306,20 @@ def main(argv=None, *, nodal: bool = False) -> int:
                             raw = clock.call("decode_stored_hu", stored_hu_input, npz_data)
                             img_3d = None  # Do not allocate a full windowed CT.
                         else:
-                            img_3d = clock.call("load_image_and_window", abdomen_image, npz_data, require_raw=args.require_raw_hu)
-                    if trace: trace.mark("image_ready",image=raw[0] if raw is not None else img_3d)
-                    original_shape = raw[0].shape if raw is not None else img_3d.shape
+                            image = clock.call("load_image_and_window", primary_sam_ct, npz_data, case_path, args.require_raw_hu)
+                            if isinstance(image, EayHU):
+                                window_metadata = image.metadata()
+                                if args.tiny_low_memory:
+                                    eay, img_3d = image, None
+                                else:
+                                    img_3d = clock.call("window_eay_volume", image.window)
+                            else:
+                                img_3d = image
+                            del image
+                    source = eay.imgs if eay is not None else (raw[0] if raw is not None else img_3d)
+                    if trace: trace.mark("image_ready", image=source)
+                    original_shape = source.shape
+                    del source
                     if original_shape != recist.shape:
                         raise ValueError(f"Image shape {original_shape} != RECIST shape {recist.shape}")
 
@@ -346,19 +360,19 @@ def main(argv=None, *, nodal: bool = False) -> int:
                         if args.tiny_low_memory:
                             needed = sorted({z for _, _, lo, hi, _, _ in prepared_prompts for z in range(lo, hi + 1)})
                             lookup = {z: i for i, z in enumerate(needed)}
-                    if raw is None:
+                    if raw is None and eay is None:
                         with clock.stage("resize_and_normalize"):
                             img_tensor = _normalized_tensor(img_3d[needed] if args.tiny_low_memory else img_3d)
-                window_metadata = {}
-                if raw is not None:
+                if raw is not None or eay is not None:
                     # Preserve phase definitions: only the HU/window step is charged to Load CT.
                     with profiler.phase("data_loading_time"):
-                        packed = clock.call("window_selected_planes", window_hu_planes, raw, needed)
-                        del raw
+                        packed = (clock.call("window_selected_planes", eay.window, needed) if eay is not None else
+                                  clock.call("window_selected_planes", window_hu_planes, raw, needed))
+                        del raw, eay
                     with profiler.phase("image_preprocessing_time"):
                         img_tensor = clock.call("resize_and_normalize", _normalized_tensor, packed)
                         del packed
-                    window_metadata = {"raw_hu_window_z_count": len(needed), "raw_hu_source_z_count": original_shape[0]}
+                    window_metadata.update(raw_hu_window_z_count=len(needed), raw_hu_source_z_count=original_shape[0])
                 if args.tiny_low_memory:
                     del img_3d
 
@@ -504,6 +518,8 @@ def main(argv=None, *, nodal: bool = False) -> int:
                 )
 
         assert record is not None
+        if record.get("error"):
+            print(f"{case_id}: {record['error']} (details: {metrics_json})", file=sys.stderr)
         if record["status"] == "ok":
             record.update(source_sha256=source_sha, checkpoint_sha256=ckpt_sha,
                           output_sha256=clock.call("prediction_hash", sha256, out_npz) if args.audit_hashes else None)
