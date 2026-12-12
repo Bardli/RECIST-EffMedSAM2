@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from utils.release_profile import Profile, add_io_options, execute
+from utils.release_profile import Profile, add_io_options, execute, reserve_output
 
 PROFILE = Profile("nninteractive", ".venv-nn", Path(__file__).name, "nninteractive_hf_models/")
 
@@ -72,7 +72,7 @@ def main(argv=None) -> int:
     ap.add_argument("--plots", action="store_true", help="Save CPU/RAM/GPU-vs-time plots")
     ap.add_argument("--audit-hashes", action="store_true",
                     help="Hash source, checkpoint and prediction outside the case profiler (default: off)")
-    ap.add_argument("--overwrite", action="store_true")
+    ap.set_defaults(overwrite=False)  # Never mix runs, including direct mode.
     args = ap.parse_args(argv)
     return _run_inference(args)
 
@@ -131,15 +131,14 @@ def _run_inference(args: argparse.Namespace) -> int:
     ).parameters
 
     model_name = args.model_name or DEFAULT_MODEL_NAMES[args.prompt_mode]
+    cases = discover_cases(args.input_dir, limit=args.limit, recursive=args.recursive)
     out_dir = (args.output_dir or Path("runs") / model_name).resolve()
     pred_dir = out_dir / "predictions"
     metrics_dir = out_dir / "metrics"
     plots_dir = out_dir / "plots"
-    pred_dir.mkdir(parents=True, exist_ok=True)
-    metrics_dir.mkdir(parents=True, exist_ok=True)
+    reserve_output(out_dir, cases)
 
     torch_device = torch.device("cuda:0" if args.device == "cuda" else "cpu")
-    cases = discover_cases(args.input_dir, limit=args.limit, recursive=args.recursive)
     dataset_label = args.dataset or (args.input_dir.parent.name if args.input_dir.is_file() else args.input_dir.name)
 
     records: list[dict] = []
@@ -149,11 +148,9 @@ def _run_inference(args: argparse.Namespace) -> int:
         case_id = case_path.stem
         out_npz = pred_dir / case_path.name
         metrics_json = metrics_dir / f"{case_id}.metrics.json"
-        if out_npz.exists() and not args.overwrite:
-            raise FileExistsError(f"Output already exists (pass --overwrite): {out_npz}")
+        if out_npz.exists() or metrics_json.exists():
+            raise FileExistsError(f"Conflicting output for {case_id}: {out_dir}")
         source_sha = sha256(case_path) if args.audit_hashes else None
-        if metrics_json.exists():
-            metrics_json.unlink()
 
         reset_cuda_peaks(torch_device)
         session = None

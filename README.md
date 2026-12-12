@@ -10,7 +10,7 @@ cd RECIST-EffMedSAM2
 bash scripts/install.sh cpu    # or: bash scripts/install.sh gpu
 ```
 
-Choose once at installation. Already have the working `.venv-sam` and `.venv-nn`? Skip the install step. See [installation and single-environment setup](docs/install.md).
+Choose once at installation. Already installed? Verify the Tiny CPU backend with `bash scripts/prepare_sam_source.sh --check`. See [installation and single-environment setup](docs/install.md).
 
 ## 2. Download weights and place inputs
 
@@ -19,7 +19,7 @@ bash scripts/download_weights.sh
 mkdir -p data/inputs
 ```
 
-The three [checkpoint digests](configs/weights.sha256), downloads and default locations are unchanged.
+The script verifies [SHA256 checksums](configs/weights.sha256), reuses matching files and keeps a backup before replacing a mismatched file. Both repositories use the same [Tiny epoch-40 checkpoint](https://github.com/Bardli/RECIST-EffMedSAM2/releases/tag/weights-v1).
 
 ### Folder structure
 

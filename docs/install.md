@@ -5,7 +5,11 @@ On Linux, use a recent [uv with PyTorch backend selection](https://docs.astral.s
 - CPU: `bash scripts/install.sh cpu`
 - NVIDIA CUDA: `bash scripts/install.sh gpu` on a machine/allocation with an accessible GPU and compatible driver. uv selects the CUDA wheel; installation fails explicitly if PyTorch cannot use CUDA. The pinned SAM backend can use the CUDA toolkit for its optional extensions.
 
-This installs Python 3.11, `.venv-sam` and `.venv-nn` inside the checkout; no activation or global package installation. It never replaces an existing environment. If these two environments already work, skip installation. To install only one environment, recover an incomplete setup, or select a particular CUDA wheel, use the manual recipe below. Do not erase another project's environment.
+This installs Python 3.11, `.venv-sam` and `.venv-nn` inside the checkout; no activation or global package installation. It never replaces an existing environment. The installer records resolved package versions inside each environment in `installed-packages.txt`. Keep both snapshots with your run record; the requirements files specify minimum versions, not a lock. To install only one environment, recover an incomplete setup, or select a particular CUDA wheel, use the manual recipe below. Do not erase another project's environment.
+
+## Existing SAM checkout
+
+Run `bash scripts/prepare_sam_source.sh --check` to check the pinned [Bardli/MedSAM2](https://github.com/Bardli/MedSAM2/tree/333419e40353e55f4e4b191cb6cd3a238bd0b180) source and its CPU patch. If the patch is missing from an otherwise unchanged pinned builder, run `bash scripts/prepare_sam_source.sh --repair-cpu`, then check again. Restart any running Python session. Neither command replaces an environment or downloads weights. For another backend revision, use a fresh checkout rather than patching in place.
 
 ## Manual installation
 For CUDA, choose matching PyTorch wheels for **both** target venvs from [PyTorch](https://pytorch.org/get-started/locally/); do not run the CPU wheel commands afterward. On an offline system an existing venv plus pip and the same requirements/pinned backend also works.

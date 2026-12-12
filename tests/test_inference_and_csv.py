@@ -1,4 +1,4 @@
-"""Tests for standalone script CLIs, human-readable 22-col CSV, JSON diagnostics, and plain merge."""
+"""Tests for standalone script CLIs, human-readable 25-col CSV, JSON diagnostics, and plain merge."""
 from __future__ import annotations
 
 import csv

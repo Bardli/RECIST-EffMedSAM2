@@ -184,3 +184,75 @@ def test_launcher_main_defaults_and_cli_overrides(monkeypatch, tmp_path, runner,
     inputs, outputs = tmp_path / "inputs", tmp_path / "results"
     assert runner.main(["-i", str(inputs), "--output-root", str(outputs), flag, override]) == 0
     assert (seen[-1].input_dir, seen[-1].output_root, getattr(seen[-1], option)) == (inputs, outputs, override)
+
+
+@pytest.mark.parametrize("existing", ["results.csv", "metrics/A.metrics.json", "predictions/A.npz", ".hidden"])
+def test_direct_refuses_any_existing_artifact(tmp_path, existing):
+    artifact = tmp_path / existing
+    artifact.parent.mkdir(exist_ok=True)
+    artifact.write_bytes(b"previous run")
+    with pytest.raises(FileExistsError, match="fresh"):
+        run.reserve_output(tmp_path, [Path("B.npz")])
+    assert artifact.read_bytes() == b"previous run"
+    assert not (tmp_path / "predictions/B.npz").exists()
+
+
+def test_direct_claims_directory_once_and_rejects_duplicate_ids(tmp_path):
+    out = tmp_path / "new"
+    with pytest.raises(ValueError, match="Duplicate"):
+        run.reserve_output(out, [Path("a/A.npz"), Path("b/A.npz")])
+    assert not out.exists()
+    out.mkdir()
+    run.reserve_output(out, [Path("a/A.npz")])
+    assert (out / "metrics").is_dir() and (out / "predictions").is_dir()
+    with pytest.raises(FileExistsError):
+        run.reserve_output(out, [Path("b/B.npz")])
+
+
+def test_native_csv_never_replaces_a_previous_table(tmp_path):
+    from utils.csv_io import write_model_csv
+    csv = tmp_path / "results.csv"
+    csv.write_bytes(b"previous run")
+    with pytest.raises(FileExistsError):
+        write_model_csv([], tmp_path)
+    assert csv.read_bytes() == b"previous run"
+
+
+def test_download_recovers_only_bad_weights_and_preserves_originals(tmp_path):
+    import hashlib
+    import os
+    repo = Path(__file__).resolve().parents[1]
+    root = tmp_path / "repo with spaces"
+    (root / "scripts").mkdir(parents=True)
+    (root / "configs").mkdir()
+    script = root / "scripts/download_weights.sh"
+    shutil.copy(repo / "scripts/download_weights.sh", script)
+    manifest = Path("configs/weights.sha256")
+    paths = [line.split()[1] for line in (repo / manifest).read_text().splitlines()]
+    valid = hashlib.sha256(b"verified").hexdigest()
+    (root / manifest).write_text("".join(f"{valid}  {path}\n" for path in paths))
+    assets = root / "asset directory"
+    for name in paths:
+        path = assets / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(b"verified")
+    bad = assets / paths[0]
+    bad.write_bytes(b"damaged")
+    curl = root / "curl"
+    curl.write_text('#!/bin/bash\nwhile [[ "$1" != -o ]]; do shift; done\nprintf %s "$BODY" > "$2"\n')
+    curl.chmod(0o755)
+
+    def attempt(body):
+        return subprocess.run(["bash", str(script), str(assets)], capture_output=True, text=True,
+                              env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", BODY=body))
+
+    assert attempt("bad response").returncode != 0
+    assert bad.read_bytes() == b"damaged"
+    assert not list(assets.rglob("*.part.*"))
+    result = attempt("verified")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("[download]") == 1
+    assert bad.read_bytes() == b"verified"
+    backup, = bad.parent.glob("*.backup.*/" + bad.name)
+    assert backup.read_bytes() == b"damaged"
+    assert attempt("not used").returncode == 0

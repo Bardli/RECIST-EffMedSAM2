@@ -51,9 +51,9 @@ def _voxel_volume_ml(spacing_xyz: list[float] | np.ndarray) -> float:
     return float(sp[0] * sp[1] * sp[2] / 1000.0)
 
 
-def _write_csv(path: Path, fieldnames: list[str], rows: list[dict[str, Any]]) -> None:
+def _write_csv(path: Path, fieldnames: list[str], rows: list[dict[str, Any]], *, exclusive: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as f:
+    with path.open("x" if exclusive else "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, restval="")
         writer.writeheader()
         writer.writerows(rows)
@@ -292,7 +292,7 @@ def write_model_csv(records: list[dict[str, Any]], output_dir: str | Path) -> Pa
     """Write a single human-readable per-model ``results.csv`` (one row per RECIST lesion)."""
     out_dir = Path(output_dir).resolve()
     csv_path = out_dir / "results.csv"
-    _write_csv(csv_path, RESULT_COLUMNS, records_to_rows(records))
+    _write_csv(csv_path, RESULT_COLUMNS, records_to_rows(records), exclusive=True)
     return csv_path
 
 

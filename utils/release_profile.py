@@ -116,3 +116,15 @@ def execute(profile: Profile, args, *, root=ROOT) -> int:
         print(exc, file=sys.stderr)
         return 1
     return 0
+
+
+def reserve_output(out: Path, cases: list[Path]) -> None:
+    """One run owns the whole directory, including the single results.csv."""
+    if len({p.stem for p in cases}) != len(cases):
+        raise ValueError("Duplicate input basenames: use separate run directories.")
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise FileExistsError(f"Output is not empty: {out}. Use a fresh directory for each run.")
+    # Atomic claim even if concurrent runners both observed an empty directory.
+    (out / "predictions").mkdir(exist_ok=False)
+    (out / "metrics").mkdir(exist_ok=False)

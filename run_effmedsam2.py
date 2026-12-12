@@ -11,7 +11,7 @@ import random
 import sys
 
 from utils.exemptions import load_policy
-from utils.release_profile import Profile, add_io_options, execute
+from utils.release_profile import Profile, add_io_options, execute, reserve_output
 from utils.windows import add_window_argument
 
 PROFILE = Profile("tiny", ".venv-sam", Path(__file__).name, "RECIST-EffTiny-m8/")
@@ -127,7 +127,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
     ap.add_argument("--benchmark-cpu-report", action="store_true",
                     help="Strict cold Tiny CPU benchmark: diagnostic stage timers + results_cpu23.csv")
     ap.add_argument("--benchmark-roster", type=Path, help="One frozen dataset/input/route target manifest")
-    ap.add_argument("--overwrite", action="store_true")
+    ap.set_defaults(overwrite=False)  # Never mix runs, including direct mode.
     if nodal:
         ap.add_argument("--nodal-manifest", required=True, type=Path, help="Hash-bound confirmed short-axis IDs for this input")
     args = ap.parse_args(argv)
@@ -227,15 +227,11 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
     window_dir = None if args.window else auto_window_dir(args.input_dir, args.window_dir)
     cases = discover_cases(args.input_dir, limit=args.limit, recursive=args.recursive)
 
-    if policy is not None and len({p.stem for p in cases}) != len(cases):
-        raise SystemExit("Duplicate input basenames: use separate run directories for these cases")
-
     out_dir = args.output_dir.resolve()
     pred_dir = out_dir / "predictions"
     metrics_dir = out_dir / "metrics"
     plots_dir = out_dir / "plots"
-    pred_dir.mkdir(parents=True, exist_ok=True)
-    metrics_dir.mkdir(parents=True, exist_ok=True)
+    reserve_output(out_dir, cases)
 
     torch_device = torch.device("cuda:0" if args.device == "cuda" else "cpu")
     dataset_label = args.dataset or (args.input_dir.parent.name if args.input_dir.is_file() else args.input_dir.name)
@@ -253,8 +249,8 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
         case_id = case_path.stem
         out_npz = pred_dir / case_path.name
         metrics_json = metrics_dir / f"{case_id}.metrics.json"
-        if out_npz.exists() and not args.overwrite:
-            raise FileExistsError(f"Output already exists (pass --overwrite): {out_npz}")
+        if out_npz.exists() or metrics_json.exists():
+            raise FileExistsError(f"Conflicting output for {case_id}: {out_dir}")
         # SHA-keyed selection is a preflight, not a measured model or I/O phase.
         if nodal:
             source_sha = nodal_meta["source_sha256"]  # bind_request already verified it.
@@ -262,8 +258,6 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
             source_sha = clock.call("input_hash", sha256, case_path)
         else:
             source_sha = None
-        if metrics_json.exists():
-            metrics_json.unlink()
 
         reset_cuda_peaks(torch_device)
         predictor = None

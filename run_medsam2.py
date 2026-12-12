@@ -8,7 +8,7 @@ from pathlib import Path
 import random
 import sys
 
-from utils.release_profile import Profile, add_io_options, execute
+from utils.release_profile import Profile, add_io_options, execute, reserve_output
 from utils.windows import add_window_argument
 
 PROFILE = Profile("medsam2", ".venv-sam", Path(__file__).name, "MedSAM2-RECIST/")
@@ -78,7 +78,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
     ap.add_argument("--plots", action="store_true", help="Save CPU/RAM/GPU-vs-time plots")
     ap.add_argument("--audit-hashes", action="store_true",
                     help="Hash source, checkpoint and prediction outside the case profiler (default: off)")
-    ap.add_argument("--overwrite", action="store_true")
+    ap.set_defaults(overwrite=False)  # Never mix runs, including direct mode.
     if nodal:
         ap.add_argument("--nodal-manifest", required=True, type=Path, help="Hash-bound confirmed short-axis IDs for this input")
     args = ap.parse_args(argv)
@@ -145,8 +145,7 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
     pred_dir = out_dir / "predictions"
     metrics_dir = out_dir / "metrics"
     plots_dir = out_dir / "plots"
-    pred_dir.mkdir(parents=True, exist_ok=True)
-    metrics_dir.mkdir(parents=True, exist_ok=True)
+    reserve_output(out_dir, cases)
 
     torch_device = torch.device("cuda:0" if args.device == "cuda" else "cpu")
     dataset_label = args.dataset or (args.input_dir.parent.name if args.input_dir.is_file() else args.input_dir.name)
@@ -159,12 +158,10 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
         case_id = case_path.stem
         out_npz = pred_dir / case_path.name
         metrics_json = metrics_dir / f"{case_id}.metrics.json"
-        if out_npz.exists() and not args.overwrite:
-            raise FileExistsError(f"Output already exists (pass --overwrite): {out_npz}")
+        if out_npz.exists() or metrics_json.exists():
+            raise FileExistsError(f"Conflicting output for {case_id}: {out_dir}")
         # SHA-keyed selection is a preflight, not a measured model or I/O phase.
         source_sha = nodal_meta["source_sha256"] if nodal else (sha256(case_path) if args.audit_hashes else None)
-        if metrics_json.exists():
-            metrics_json.unlink()
 
         reset_cuda_peaks(torch_device)
         predictor = None

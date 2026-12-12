@@ -38,6 +38,7 @@ if sys.argv[1] == "cpu" and (torch.version.cuda or torch.version.hip):
     sys.exit("CPU install requested but the installed PyTorch is not a CPU wheel.")
 print(sys.executable, torch.__version__)
 PY
+  uv pip freeze --python "$py" > "$envdir/installed-packages.txt"
 done
 mkdir -p data/inputs
 echo "Environments ready. Next: bash scripts/download_weights.sh"

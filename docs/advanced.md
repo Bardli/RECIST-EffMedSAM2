@@ -2,7 +2,7 @@
 
 Use the [quickstart](../README.md) for normal inference: the script selects the model environment and CPU/GPU profile. Each model has one Python file. To run with explicit inference settings, use its model environment and put `direct` first (for example, `.venv-sam/bin/python run_effmedsam2.py direct --help`). This bypasses the automatic profile and accepts explicit input, output, device, and model options.
 
-In normal mode the SAM models use one named window per folder (default: `soft_tissue`). In direct mode, omitting `--window` preserves historical input detection and window-twin handling. Frozen nodal/CPU23 replay does not accept a folder window override. Use fresh output directories. The native CSV has 25 columns; frozen CPU23 reporting also requires a manifest. Do not mix timings from different device profiles.
+In normal mode the SAM models use one named window per folder (default: `soft_tissue`). In direct mode, omitting `--window` preserves historical input detection and window-twin handling. Frozen nodal/CPU23 replay does not accept a folder window override. Use a separate, fresh output directory for every batch. Direct mode rejects nonempty directories and duplicate case basenames before prediction. The old `--overwrite` option is no longer accepted. To combine batches, merge their CSVs instead of reusing a destination. The native CSV has 25 columns; frozen CPU23 reporting also requires a manifest. Do not mix timings from different device profiles.
 
 - [Confirmed short-axis routing (Tiny and MedSAM2)](nodal_prompts.md)
 - [Tiny CPU optimization](tiny_cpu_performance.md) and [frozen CPU23 reporting](tiny_cpu_benchmark.md)
