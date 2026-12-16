@@ -105,6 +105,12 @@ def execute(profile: Profile, args, *, root=ROOT) -> int:
             jobs = plan(root, profile, input_path=args.input_dir, output_root=args.output_root,
                         window=window, prompt_mode=getattr(args, "prompt_mode", None))
             print("Folder window: " + (window or "none (native HU)"), flush=True)
+            if getattr(args, "adaptive_z", False):
+                for job in jobs:
+                    job.command.append("--adaptive-z")
+            elif getattr(args, "z_spacing_mm", None) is not None:
+                for job in jobs:
+                    job.command.extend(["--z-spacing-mm", str(args.z_spacing_mm)])
             for job in jobs:
                 print(f"{job.profile} → {job.output}/results.csv", flush=True)
             for job in jobs:

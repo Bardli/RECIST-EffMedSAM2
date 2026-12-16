@@ -12,5 +12,5 @@ jobs:
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           python3 -m venv .ci
-          .ci/bin/python -m pip install pytest numpy
-          .ci/bin/python -m pytest -q tests/test_release_profiles.py
+          .ci/bin/python -m pip install pytest numpy psutil
+          .ci/bin/python -m pytest -q tests/test_release_profiles.py tests/test_z_resampling.py

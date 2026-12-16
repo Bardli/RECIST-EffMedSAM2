@@ -24,7 +24,7 @@ def frame_cache(predictor):
 
     def get_feature(state, frame_idx, batch_size):
         if frame_idx not in state["cached_features"]:
-            key = offset + frame_idx
+            key = offset[frame_idx] if isinstance(offset, tuple) else offset + frame_idx
             image = state["images"][frame_idx].to(state["device"]).float().unsqueeze(0)
             if key not in features:
                 if len(features) >= 12:

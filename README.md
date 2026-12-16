@@ -33,6 +33,8 @@ RECIST-EffMedSAM2/
 
 ## 3. Run models
 
+Tiny preserves native spacing by default. For [per-lesion Z downsampling](docs/z_resampling.md), run `python3 run_effmedsam2.py --adaptive-z --output-root runs/adaptive`. Eligible lesions use 3 mm spacing, while smaller or short crops in the same scan retain native spacing. All output masks use the original CT grid.
+
 From the repository root, run the lines you need. All five read `data/inputs/` by default. For a comparison across all five, put native HU CTs there. The two SAM models use **one window per batch** (default: `soft_tissue`). If your SAM inputs are already windowed, use `--window windowed` instead. nnInteractive always needs native HU.
 
 ```bash

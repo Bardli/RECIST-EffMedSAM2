@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import argparse
 import gc
 import importlib
+import math
 import os
 from pathlib import Path
 import random
@@ -62,6 +63,14 @@ def _normalized_tensor(planes):
     return tensor
 
 
+def _add_z_option(parser):
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--adaptive-z", action="store_true",
+                       help="Use 3 mm for effective RECIST >=20 mm only if at least 10 frames remain and fewer frames are needed")
+    group.add_argument("--z-spacing-mm", type=float, default=None, metavar="MM",
+                        help="Experimental per-lesion Z downsampling for spacing below MM, e.g. 3")
+
+
 def main(argv=None, *, nodal: bool = False) -> int:
     # Edit these startup defaults here, or override them on the command line.
     input_dir = None     # None: use the profile's data/inputs/ folder
@@ -75,6 +84,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
         )
         add_io_options(parser, input_dir=input_dir, output_root=output_root)
         add_window_argument(parser, default=window)
+        _add_z_option(parser)
         return execute(PROFILE, parser.parse_args(argv))
 
     ap = argparse.ArgumentParser(description=__doc__)
@@ -127,6 +137,7 @@ def main(argv=None, *, nodal: bool = False) -> int:
     ap.add_argument("--benchmark-cpu-report", action="store_true",
                     help="Strict cold Tiny CPU benchmark: diagnostic stage timers + results_cpu23.csv")
     ap.add_argument("--benchmark-roster", type=Path, help="One frozen dataset/input/route target manifest")
+    _add_z_option(ap)
     ap.set_defaults(overwrite=False)  # Never mix runs, including direct mode.
     if nodal:
         ap.add_argument("--nodal-manifest", required=True, type=Path, help="Hash-bound confirmed short-axis IDs for this input")
@@ -143,6 +154,15 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
     if args.tiny_sparse_label_io and (not args.tiny_low_memory or args.model_size != "tiny" or args.device != "cpu"):
         raise SystemExit("--tiny-sparse-label-io requires --tiny-low-memory and CPU Tiny")
     strict = args.benchmark_cpu_report
+    adaptive = args.adaptive_z
+    if adaptive:
+        from utils.z_resampling import ADAPTIVE_TARGET_MM, adaptive_batch
+    target_z = ADAPTIVE_TARGET_MM if adaptive else args.z_spacing_mm
+    if target_z is not None:
+        if not math.isfinite(target_z) or target_z <= 0:
+            raise SystemExit("--z-spacing-mm must be finite and positive")
+        if strict:
+            raise SystemExit("Z resampling changes the frozen benchmark protocol")
     if args.paired_load_trace and not strict:
         raise SystemExit("--paired-load-trace needs strict CPU benchmark mode")
     if strict and (args.device != "cpu" or args.model_size != "tiny" or args.num_threads != 1
@@ -178,6 +198,7 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
 
     import numpy as np
     from utils.nodal import bind_request, derived_geometry
+    from utils.z_resampling import ZSlab, ZBatch, write_propagation
     nodal_ids, nodal_meta = run_clock.call("bind_nodal_manifest", bind_request, args) if nodal else (None, {})
     if strict and nodal and (nodal_ids != {int(k) for k in scope["gt_voxels"]}
                              or nodal_meta["source_sha256"] != scope["input_sha256"]
@@ -201,7 +222,7 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
     from utils.device_memory import reset_cuda_peaks
     from utils.monitor import CaseProfiler, plot_case, write_json_atomic
     from utils.postprocess import finalize_and_save_predictions
-    from utils.prompts import find_recist_slices, recist_bbox, recist_diameter
+    from utils.prompts import find_recist_slices, recist_bbox, recist_diameter, recist_length_mm
     from utils.storage import IndependentPredictionWriter, sha256
 
     if args.device == "cpu" and torch.cuda.is_available():
@@ -223,7 +244,10 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
             f"Checkpoint not found: {ckpt_path}. Run scripts/download_weights.sh or pass --checkpoint."
         )
     cfg_arg = resolve_cfg(args.cfg)
-    model_name = args.model_name or "EffMedSAM2"
+    model_name = args.model_name or (
+        "EffMedSAM2_adaptive_z" if adaptive else
+        "EffMedSAM2" if target_z is None else f"EffMedSAM2_z{target_z:g}mm"
+    )
     window_dir = None if args.window else auto_window_dir(args.input_dir, args.window_dir)
     cases = discover_cases(args.input_dir, limit=args.limit, recursive=args.recursive)
 
@@ -304,6 +328,10 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
                     with np.load(case_path, allow_pickle=False) as npz_data:
                         with clock.stage("read_spacing_recist_gt"):
                             spacing = np.asarray(npz_data["spacing"])
+                            if target_z is not None and (
+                                spacing.shape != (3,) or not np.isfinite(spacing).all() or np.any(spacing <= 0)
+                            ):
+                                raise ValueError("Expected positive finite XYZ spacing")
                             recist = np.asarray(npz_data["recist"])
                             if trace: trace.mark("recist_decoded",recist=recist)
                             if args.tiny_sparse_label_io:
@@ -349,6 +377,7 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
                         slices_by_label = find_recist_slices(recist)
                         all_slices = slices_by_label
                         axes = {}
+                        adaptive_prompts = {}
                         if nodal_ids is not None:
                             if not nodal_ids <= set(slices_by_label):
                                 raise ValueError("Unknown or unprompted confirmed lesion IDs")
@@ -374,14 +403,36 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
                                 box_2d = np.array(axes[ulab]["box_xyxy"])
                             else:
                                 box_2d = recist_bbox(recist_2d, scale=BOX_SCALE, shift=args.shift)
+                            if adaptive:
+                                # Use input geometry only, never a measurement from a prediction or GT mask.
+                                length_mm = (axes[ulab]["nominal_mm"] if nodal else
+                                             recist_length_mm(recist_2d, spacing))
+                                adaptive_prompts[ulab] = (z_lo, z_mid_orig, z_hi, length_mm)
                             prepared_prompts.append((ulab, z_mid_orig, z_lo, z_hi, z_mid, box_2d))
 
+                        batch = None
+                        if target_z is not None:
+                            dz = float(spacing[2])
+                            info = {"native_mm": dz, "target_mm": target_z, "applied": False}
+                            if adaptive:
+                                batch, info = adaptive_batch(adaptive_prompts, dz)
+                            elif dz < target_z and prepared_prompts:
+                                batch = ZBatch({
+                                    lab: ZSlab(lo, seed, hi, dz, target_z)
+                                    for lab, seed, lo, hi, _, _ in prepared_prompts
+                                })
+                                info.update(applied=True, **batch.metadata())
+                            window_metadata["z_resampling_v1"] = info
                         if args.tiny_low_memory:
-                            needed = sorted({z for _, _, lo, hi, _, _ in prepared_prompts for z in range(lo, hi + 1)})
+                            needed = (batch.needed if batch is not None else
+                                      sorted({z for _, _, lo, hi, _, _ in prepared_prompts for z in range(lo, hi + 1)}))
                             lookup = {z: i for i, z in enumerate(needed)}
                     if raw is None and eay is None:
                         with clock.stage("resize_and_normalize"):
-                            img_tensor = _normalized_tensor(img_3d[needed] if args.tiny_low_memory else img_3d)
+                            if batch is not None:
+                                img_tensor = _normalized_tensor(batch.sample(img_3d, None))
+                            else:
+                                img_tensor = _normalized_tensor(img_3d[needed] if args.tiny_low_memory else img_3d)
                 if raw is not None or eay is not None:
                     # Preserve phase definitions: only the HU/window step is charged to Load CT.
                     with profiler.phase("data_loading_time"):
@@ -389,6 +440,8 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
                                   clock.call("window_selected_planes", window_hu_planes, raw, needed))
                         del raw, eay
                     with profiler.phase("image_preprocessing_time"):
+                        if batch is not None:
+                            packed = batch.sample(packed, lookup)
                         img_tensor = clock.call("resize_and_normalize", _normalized_tensor, packed)
                         del packed
                     window_metadata.update(raw_hu_window_z_count=len(needed), raw_hu_source_z_count=original_shape[0])
@@ -442,7 +495,10 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
                             for ulab, z_mid_orig, z_lo, z_hi, z_mid, box_2d in prepared_prompts:
                                 with profiler.lesion_inference(ulab):
                                     with clock.stage("seed_and_initialize"):
-                                        if frame_offset is None:
+                                        if batch is not None:
+                                            z_mid = batch.slabs[ulab].mid
+                                            img_crop = batch.crop(img_tensor, ulab, frame_offset)
+                                        elif frame_offset is None:
                                             img_crop = img_tensor[z_lo : z_hi + 1]
                                         else:
                                             frame_offset(z_lo)
@@ -456,15 +512,21 @@ def _run_inference(args: argparse.Namespace, *, nodal: bool) -> int:
                                         _, _, masks = predictor.add_new_mask(state, frame_idx=z_mid, obj_id=1, mask=mask_prompt)
                                         writer.write_slice(ulab, z_mid_orig, (masks[0] > 0.0).cpu().numpy()[0])
                                     with clock.stage("forward_propagation_and_write"):
-                                        for fi, _, lg in predictor.propagate_in_video(state, start_frame_idx=z_mid, reverse=False):
-                                            writer.write_slice(ulab, z_lo + int(fi), (lg[0] > 0.0).cpu().numpy()[0])
+                                        write_propagation(
+                                            writer, ulab, predictor.propagate_in_video(
+                                                state, start_frame_idx=z_mid, reverse=False),
+                                            z_lo, batch, reverse=False,
+                                        )
                                     with clock.stage("reverse_initialize"):
                                         predictor.reset_state(state)
                                         state = predictor.init_state(img_crop, video_height, video_width)
                                         predictor.add_new_mask(state, frame_idx=z_mid, obj_id=1, mask=mask_prompt)
                                     with clock.stage("reverse_propagation_and_write"):
-                                        for fi, _, lg in predictor.propagate_in_video(state, start_frame_idx=z_mid, reverse=True):
-                                            writer.write_slice(ulab, z_lo + int(fi), (lg[0] > 0.0).cpu().numpy()[0])
+                                        write_propagation(
+                                            writer, ulab, predictor.propagate_in_video(
+                                                state, start_frame_idx=z_mid, reverse=True),
+                                            z_lo, batch, reverse=True,
+                                        )
                                         predictor.reset_state(state)
                     if args.tiny_low_memory:
                         with clock.stage("release_image_tensors"):

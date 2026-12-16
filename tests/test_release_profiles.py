@@ -256,3 +256,20 @@ def test_download_recovers_only_bad_weights_and_preserves_originals(tmp_path):
     backup, = bad.parent.glob("*.backup.*/" + bad.name)
     assert backup.read_bytes() == b"damaged"
     assert attempt("not used").returncode == 0
+
+
+@pytest.mark.parametrize("args,adaptive,spacing", [
+    ([], False, None), (["--adaptive-z"], True, None), (["--z-spacing-mm", "3"], False, 3.0),
+])
+def test_tiny_profile_forwards_z_policy(installed, monkeypatch, parse_cli, args, adaptive, spacing):
+    monkeypatch.setattr(run, "detect", lambda _: "cpu")
+    def child(cmd, cwd):
+        parsed = parse_cli(tiny, cmd[2:])
+        assert parsed.adaptive_z is adaptive and parsed.z_spacing_mm == spacing
+        assert parsed.tiny_low_memory and parsed.tiny_sparse_label_io
+        parsed.output_dir.mkdir(parents=True)
+        (parsed.output_dir / "results.csv").touch()
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(subprocess, "run", child)
+    monkeypatch.setattr(tiny, "execute", lambda profile, opts: run.execute(profile, opts, root=installed))
+    assert tiny.main(args) == 0
