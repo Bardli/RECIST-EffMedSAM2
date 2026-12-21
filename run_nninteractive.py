@@ -6,6 +6,7 @@ import gc
 import inspect
 import json
 import os
+import random
 from pathlib import Path
 import sys
 from typing import Any
@@ -14,8 +15,8 @@ from utils.release_profile import Profile, add_io_options, execute, reserve_outp
 
 PROFILE = Profile("nninteractive", ".venv-nn", Path(__file__).name, "nninteractive_hf_models/")
 
-DEFAULT_CHECKPOINT = Path("assets/nninteractive_hf_models/models/nnInteractive_v1.0")
-OFFICIAL_DATASET_NAME = "Dataset225_nnInteractiveV2"
+DEFAULT_CHECKPOINT = Path("assets/nninteractive_hf_models/models/nnInteractive_v2.0")
+OFFICIAL_DATASET_NAME = "Dataset243_nnInteractiveV5"
 DEFAULT_MODEL_NAMES = {
     "box": "nnInteractive_box",
     "3pt_25": "nnInteractive_point",
@@ -51,7 +52,7 @@ def main(argv=None) -> int:
     ap.prog += " direct"
     ap.add_argument("-i", "--input-dir", type=Path, default=Path("data/inputs"), help="Input NPZ file or folder")
     ap.add_argument("-o", "--output-dir", type=Path, default=None, help="Output folder (default: runs/<model_name>)")
-    ap.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT, help="nnInteractive_v1.0 directory")
+    ap.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT, help="nnInteractive_v2.0 directory")
     ap.add_argument("--expect-model", type=str, default=OFFICIAL_DATASET_NAME, help="Expected dataset_name in plans.json")
     ap.add_argument("--prompt-mode", choices=("box", "3pt_25", "line"), default="box")
     ap.add_argument("--model-name", type=str, default=None, help="Model name written into CSVs")
@@ -103,6 +104,8 @@ def _run_inference(args: argparse.Namespace) -> int:
         raise RuntimeError("CPU mode requested, but torch.cuda.is_available() is True.")
 
     seed_all()
+    torch.manual_seed(2024)
+    random.seed(2024)
     torch.set_num_threads(args.num_threads)
     try:
         torch.set_num_interop_threads(1)
@@ -171,6 +174,9 @@ def _run_inference(args: argparse.Namespace) -> int:
                         verbose=False,
                         torch_n_threads=args.num_threads,
                         do_autozoom=True,
+                        interactions_storage="auto",
+                        enable_undo=True,
+                        undo_levels=10,
                     )
                     if has_pinned_memory:
                         session_kwargs["use_pinned_memory"] = torch_device.type == "cuda"

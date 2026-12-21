@@ -9,7 +9,7 @@ MANIFEST="$REPO_ROOT/configs/weights.sha256"
 mkdir -p \
   "$ASSETS_DIR/MedSAM2-RECIST/checkpoints" \
   "$ASSETS_DIR/RECIST-EffTiny-m8/checkpoints" \
-  "$ASSETS_DIR/nninteractive_hf_models/models/nnInteractive_v1.0/fold_0"
+  "$ASSETS_DIR/nninteractive_hf_models/models/nnInteractive_v2.0/fold_0"
 
 # Verify each file before skipping it or replacing a damaged download.
 # One writer per assets directory, also when two installations share weights.
@@ -73,17 +73,17 @@ download_file \
   "https://huggingface.co/wanglab/MedSAM2/resolve/${MEDSAM2_REV}/medsam2_FLARE25_RECIST_baseline.pt" \
   "$ASSETS_DIR/MedSAM2-RECIST/checkpoints/medsam2_FLARE25_RECIST_baseline.pt"
 
-# 3. nnInteractive v1.0 official release (pinned commit)
-NN_REV="3f308d751c00644e4fde6f09c600264b393b21b5"
+# 3. nnInteractive v2.0 official release (pinned commit)
+NN_REV="363751c68475583a239472aa9fbcf1dc3e8b2ff7"
 for rel in \
   "LICENSE" \
   "dataset.json" \
-  "inference_session_class.json" \
+  "inference_info.json" \
   "plans.json" \
   "fold_0/checkpoint_final.pth"; do
   download_file \
-    "https://huggingface.co/MIC-DKFZ/nnInteractive/resolve/${NN_REV}/nnInteractive_v1.0/${rel}" \
-    "$ASSETS_DIR/nninteractive_hf_models/models/nnInteractive_v1.0/${rel}"
+    "https://huggingface.co/MIC-DKFZ/nnInteractive/resolve/${NN_REV}/nnInteractive_v2.0/${rel}" \
+    "$ASSETS_DIR/nninteractive_hf_models/models/nnInteractive_v2.0/${rel}"
 done
 
 echo ""

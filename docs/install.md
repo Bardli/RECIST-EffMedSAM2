@@ -32,7 +32,11 @@ SAM2_BUILD_CUDA=0 uv pip install --python .venv-sam/bin/python --no-build-isolat
 # uv pip install --python .venv-sam/bin/python --no-build-isolation -e .venv-sam/src/MedSAM2
 ```
 
-### nnInteractive — nnInteractive environment (`.venv-nn`)
+### nnInteractive 2.8.2 environment (`.venv-nn`)
+
+The inference environment requires Python 3.11 or later. For an existing Python 3.11 environment, repeat the requirements install below and run `bash scripts/download_weights.sh` to fetch v2.0, including `inference_info.json`. Keep a separate checkout for historical v1.0 runs. The CPU and GPU profiles use the same model folder. The reported benchmark used CPU only.
+
+The three-point protocol adds all three interactions before a single prediction. In 2.8.2 the session uses the last interaction as the prediction center and may log a multiple-interaction warning. Keep the batch protocol for comparisons with the CPU tables.
 
 ```bash
 uv venv --python 3.11 .venv-nn

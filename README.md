@@ -2,6 +2,13 @@
 
 Segment 3D CT lesions from 2D RECIST prompts with **EffMedSAM2 Tiny, MedSAM2 and nnInteractive**. Run each model with its own Python command. For nnInteractive, choose a RECIST prompt mode.
 
+## CPU benchmark · 2026-12-20
+
+The current comparison covers 38,745 lesions from EAY131, MerlinPlus and CancerVerse.
+It uses nnInteractive **2.8.2** with [v2.0 weights, fold 0](https://huggingface.co/MIC-DKFZ/nnInteractive/tree/363751c68475583a239472aa9fbcf1dc3e8b2ff7/nnInteractive_v2.0), one CPU thread, native HU and one interaction per lesion. Box, three simultaneous points and skeleton scribble were evaluated separately. The two SAM baselines are unchanged. Use `--adaptive-z` for the benchmark Tiny configuration.
+
+When upgrading from 2.7.1, refresh the nnInteractive environment and download the new weights before running. The previous checkpoint can remain alongside v2.0. The three modes share the same checkpoint. Use Python 3.11 for the supplied installer.
+
 ## 1. Install
 
 ```bash
@@ -94,7 +101,7 @@ Each table retains the native 25 columns. In each prediction NPZ, `segs` has sha
 
 ## License
 
-This codebase is released under the **Apache-2.0** license (see [`LICENSE`](LICENSE)). Third-party pre-trained checkpoints downloaded by `scripts/download_weights.sh` retain their upstream licenses — in particular, **`nnInteractive_v1.0` is licensed under `CC BY-NC-SA 4.0`** (non-commercial), and `MedSAM2` follows its upstream release terms.
+This codebase is released under the **Apache-2.0** license (see [`LICENSE`](LICENSE)). Third-party pre-trained checkpoints downloaded by `scripts/download_weights.sh` retain their upstream licenses — in particular, **`nnInteractive_v2.0` is licensed under `CC BY-NC-SA 4.0`** (non-commercial), and `MedSAM2` follows its upstream release terms.
 
 ## Citation
 

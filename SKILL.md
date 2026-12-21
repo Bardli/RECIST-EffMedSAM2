@@ -30,7 +30,7 @@ For lymph nodes, follow the [nodal prompt guide](docs/nodal_prompts.md) before t
 ### Step 1: Preflight Check
 Inspect the host environment before creating venvs:
 ```bash
-uv --version || python3 --version   # prefer uv (auto-provisions Python 3.11); python3 >= 3.10 fallback on offline/HPC hosts
+uv --version || python3 --version   # prefer uv (auto-provisions Python 3.11); python3 >= 3.11 fallback on offline/HPC hosts
 free -h                             # check host RAM before launching multi-GB 3D volumes
 df -h .                             # check disk space for venvs, checkpoints, and outputs
 command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L || echo "No NVIDIA GPU tooling detected"
@@ -59,7 +59,7 @@ Skip `.venv-sam` or `.venv-nn` only if the user excluded that model family. No `
      uv pip install --python .venv-sam/bin/python --no-build-isolation -e .venv-sam/src/MedSAM2
      ```
 
-2. **nnInteractive environment (`.venv-nn`):**
+2. **nnInteractive 2.8.2 environment (`.venv-nn`):**
    ```bash
    uv venv --python 3.11 .venv-nn
    # For CPU-only add: --index-url https://download.pytorch.org/whl/cpu
@@ -76,11 +76,11 @@ uv pip install --python .venv-sam/bin/python pytest
 All offline tests must pass before proceeding (`tests/test_cuda_cold_start.py` skips automatically when CUDA PyTorch/hardware is unavailable).
 
 ### Step 4: Download & Verify Checkpoints
-Download and SHA-256-verify all three default checkpoints (`RECIST-EffTiny-m8`, `MedSAM2`, and `nnInteractive_v1.0`) into `./assets` against `configs/weights.sha256`:
+Download and SHA-256-verify all three default checkpoints (`RECIST-EffTiny-m8`, `MedSAM2`, and `nnInteractive_v2.0`) into `./assets` against `configs/weights.sha256`:
 ```bash
 bash scripts/download_weights.sh
 ```
-Confirm `assets/RECIST-EffTiny-m8/checkpoints/checkpoint_40.pt` (and the `MedSAM2` / `nnInteractive_v1.0` files) passed verification.
+Confirm `assets/RECIST-EffTiny-m8/checkpoints/checkpoint_40.pt` (and the `MedSAM2` / `nnInteractive_v2.0` files) passed verification.
 
 ### Step 5: Validate Input NPZs (HU & Normalized/Windowed Channels)
 Inspect at least one input `.npz` (without leaking patient IDs or CT arrays) to confirm keys, shape, dtype, and `utils/ct_inputs.py` compatibility:

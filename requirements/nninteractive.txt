@@ -2,7 +2,9 @@
 # Install PyTorch for your hardware before or alongside this file using uv:
 #   CPU-only: uv pip install --python .venv-nn/bin/python torch torchvision --index-url https://download.pytorch.org/whl/cpu
 #   CUDA:     uv pip install --python .venv-nn/bin/python torch torchvision
-nnInteractive>=2.0.0
-nnunetv2>=2.5.0
+nnInteractive==2.8.2
+nninteractive-client==2.8.2
+blosc2==4.17.0
+nnunetv2==2.8.1
 SimpleITK>=2.4.0
 huggingface_hub>=0.24.0
